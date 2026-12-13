@@ -18,6 +18,8 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -247,6 +249,10 @@ PARALLEL_UPDATES = 0
 # the granularity offered to a human on a slider.
 _FALLBACK_STEP_C = 0.5
 
+# HA 2026.11 renamed the climate temperature API to native_* (old names stop
+# working in 2027.11; 2026.12 warns); older cores only read the old names.
+_NATIVE_TEMP_API = hasattr(ClimateEntity, "native_current_temperature")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -276,7 +282,7 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
     # must OPT IN to writing database history (pinned by
     # ``tests/integration/test_entity_defaults.py``).
     _unrecorded_attributes = frozenset(_ATTRS) - _RECORDED_ATTRS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
@@ -294,7 +300,7 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
             manufacturer="Poise",
             model="Setpoint Thermostat",
             entry_type=DeviceEntryType.SERVICE,
-            via_device=coordinator.via_device_id,
+            **coordinator.via_device_info,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -302,6 +308,19 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
         # poise_override_ended event can name this climate entity.
         await super().async_added_to_hass()
         self.coordinator.set_climate_entity_id(self.entity_id)
+        # HA 2026.12 repairs an entity without a name of its own that has an
+        # area of its own; only a copy of the device's area is dropped -- a
+        # named entity or a differing area is the user's choice and stays.
+        ent_reg = er.async_get(self.hass)
+        entry = ent_reg.async_get(self.entity_id)
+        # ``entity_name`` is that core's own test; older cores lack it
+        own_name = entry and getattr(
+            entry, "entity_name", entry.name or entry.original_name
+        )
+        if entry and entry.area_id and entry.device_id and not own_name:
+            device = dr.async_get(self.hass).async_get(entry.device_id)
+            if device and device.area_id == entry.area_id:
+                ent_reg.async_update_entity(self.entity_id, area_id=None)
 
     @property
     def _d(self) -> dict[str, Any]:
@@ -312,7 +331,7 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
         return self.coordinator.last_update_success and bool(self._d.get("available"))
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self._d.get("current_temperature")
 
     @property
@@ -322,8 +341,13 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
         return self._d.get("current_humidity")
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self._d.get("target_temperature")
+
+    if not _NATIVE_TEMP_API:  # shortcut: drop once HA-MIN >= 2026.11
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
 
     # ---- published setpoint envelope (dynamic, not constants) --------------
     #

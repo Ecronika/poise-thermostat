@@ -103,7 +103,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from ..comfort.dual_setpoint import ComfortDecision, published_lower_cause
@@ -449,7 +449,9 @@ class TickOrchestrator:
         now_mono = self._runtime.clock.monotonic()
         if self._runtime.safety.unavailable_since is None:
             self._runtime.safety.unavailable_since = now_mono
-        if not self._ports.unavailable_logged:
+        # During HA startup the sensor's integration may simply not be loaded
+        # yet; stay quiet until HA runs (a lasting loss still warns then).
+        if not self._ports.unavailable_logged and self._hass.state is CoreState.running:
             self._log.warning(
                 "Poise %s: room temperature sensor %s is unavailable; "
                 "holding the entity in its last state until it returns",

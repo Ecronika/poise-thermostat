@@ -28,6 +28,15 @@
 # release itself, which would make the two-target matrix meaningless — and
 # both are cosmetic (identical value, no runtime warning, removal not before
 # 2027.8). See docs/reviews/2026-08-15-ha-drift-2026-02-bis-2026-08.md §5.1.
+# v0.196.3 (issue #9): HA 2026.12 now WARNS on `via_device` and on the old
+# climate temperature names (removed 2027.8 / 2027.11), so both moved to the
+# new API behind version shims instead of a MIN raise: `via_device_info` in
+# coordinator.py (HA >= 2026.8) and `_NATIVE_TEMP_API` in climate.py (native
+# API since HA 2026.11). Drop the shims when MIN reaches those releases.
+# No pytest-homeassistant-custom-component release targets HA >= 2026.11 yet
+# (newest 0.13.375 pins 2026.10.4 and does not load on 2026.12), so CI cannot
+# run the native path. It was checked once by hand on HA 2026.12.2: no
+# deprecation record, state attributes correct in °C and converted to °F.
 #
 # WHY THE SERIES AND NOT THE EXACT .0 (asked in review, checked 2026-08-15):
 # hacs.json promises 2025.10.0 while this pin tests 2025.10.1, so the claim is
