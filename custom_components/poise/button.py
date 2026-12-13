@@ -62,7 +62,7 @@ class PoiseComfortFeedbackButton(CoordinatorEntity[PoiseCoordinator], ButtonEnti
             manufacturer="Poise",
             model="Setpoint Thermostat",
             entry_type=DeviceEntryType.SERVICE,
-            via_device=coordinator.via_device_id,
+            **coordinator.via_device_info,
         )
 
     async def async_press(self) -> None:

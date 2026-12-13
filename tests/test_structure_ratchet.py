@@ -479,9 +479,13 @@ _RATCHET: tuple[_Entry, ...] = (
         # the input-listener detach in the handoff port's two success
         # branches with its assessment comment (the reconfigure-park
         # exposure). 1399/733 -> 1444/740.
+        # v0.196.3 +14/+11 (HA 2026.8 drift, measured after the fact): the
+        # ``via_device_info`` property resolving the hub's registry id for
+        # ``via_device_id`` (``via_device`` stops working in HA 2027.8) plus
+        # its two imports. 1458/747 -> 1472/758.
         identifier="custom_components/poise/coordinator.py",
-        baseline_total=1458,
-        baseline_code=747,
+        baseline_total=1472,
+        baseline_code=758,
         headroom=50,
         note=(
             "growth guard only, no lowering target - the code metric is "
