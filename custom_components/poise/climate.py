@@ -249,8 +249,8 @@ PARALLEL_UPDATES = 0
 # the granularity offered to a human on a slider.
 _FALLBACK_STEP_C = 0.5
 
-# HA 2026.12 renamed the climate temperature API to native_* (old names stop
-# working in 2027.11); older cores only read the old names.
+# HA 2026.11 renamed the climate temperature API to native_* (old names stop
+# working in 2027.11; 2026.12 warns); older cores only read the old names.
 _NATIVE_TEMP_API = hasattr(ClimateEntity, "native_current_temperature")
 
 
@@ -308,11 +308,16 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
         # poise_override_ended event can name this climate entity.
         await super().async_added_to_hass()
         self.coordinator.set_climate_entity_id(self.entity_id)
-        # HA 2026.12 raises a repair for an unnamed main entity with an area of
-        # its own; one that merely repeats its device's area is dropped.
+        # HA 2026.12 repairs an entity without a name of its own that has an
+        # area of its own; only a copy of the device's area is dropped -- a
+        # named entity or a differing area is the user's choice and stays.
         ent_reg = er.async_get(self.hass)
         entry = ent_reg.async_get(self.entity_id)
-        if entry and entry.area_id and entry.device_id:
+        # ``entity_name`` is that core's own test; older cores lack it
+        own_name = entry and getattr(
+            entry, "entity_name", entry.name or entry.original_name
+        )
+        if entry and entry.area_id and entry.device_id and not own_name:
             device = dr.async_get(self.hass).async_get(entry.device_id)
             if device and device.area_id == entry.area_id:
                 ent_reg.async_update_entity(self.entity_id, area_id=None)
@@ -339,7 +344,7 @@ class PoiseClimate(CoordinatorEntity[PoiseCoordinator], ClimateEntity):  # type:
     def native_target_temperature(self) -> float | None:
         return self._d.get("target_temperature")
 
-    if not _NATIVE_TEMP_API:  # shortcut: drop once HA-MIN >= 2026.12
+    if not _NATIVE_TEMP_API:  # shortcut: drop once HA-MIN >= 2026.11
         _attr_temperature_unit = UnitOfTemperature.CELSIUS
         current_temperature = native_current_temperature
         target_temperature = native_target_temperature

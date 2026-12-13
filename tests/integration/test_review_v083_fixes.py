@@ -19,6 +19,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -466,18 +467,17 @@ async def test_startup_sensor_loss_is_quiet_until_ha_runs(
         assert len(warns) == 1 and "unavailable" in warns[0].getMessage()
 
 
-def _plant_entity_area(ent_reg: er.EntityRegistry, entity_id: str, area: str) -> None:
-    """HA >= 2026.10 refuses this edit for an unnamed entity -- exactly the
+def _plant_entity(ent_reg: er.EntityRegistry, entity_id: str, **changes: Any) -> None:
+    """HA >= 2026.10 refuses an own area on an unnamed entity -- exactly the
     legacy state #9 cleans up -- so it is planted in the registry directly."""
-    ent_reg.entities[entity_id] = attr.evolve(
-        ent_reg.async_get(entity_id), area_id=area
-    )
+    ent_reg.entities[entity_id] = attr.evolve(ent_reg.async_get(entity_id), **changes)
 
 
 async def test_redundant_entity_area_is_dropped(hass: HomeAssistant) -> None:
     """#9.2: a climate area that only repeats its device's area is removed on
-    setup (HA 2026.12 repairs an unnamed main entity with its own area); a
-    differing area is the user's choice and stays."""
+    setup (HA 2026.12 repairs an unnamed main entity with its own area). A
+    named entity, a differing area and a device without an area are the
+    user's choice and stay."""
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_hvac_mode")
     hass.states.async_set("sensor.room_temp", "20.0", {"device_class": "temperature"})
@@ -491,14 +491,46 @@ async def test_redundant_entity_area_is_dropped(hass: HomeAssistant) -> None:
         for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
         if e.domain == "climate"
     )
-    dev_reg.async_update_device(climate.device_id, area_id=bath)
+    eid = climate.entity_id
 
-    _plant_entity_area(ent_reg, climate.entity_id, bath)
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert ent_reg.async_get(climate.entity_id).area_id is None
+    async def after_reload(device_area, entity_area, name=None):
+        dev_reg.async_update_device(climate.device_id, area_id=device_area)
+        _plant_entity(ent_reg, eid, name=name, area_id=entity_area)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        return ent_reg.async_get(eid).area_id
 
-    _plant_entity_area(ent_reg, climate.entity_id, hall)
-    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert await after_reload(bath, bath) is None
+    assert await after_reload(bath, bath, name="Room control") == bath
+    assert await after_reload(bath, hall) == hall
+    assert await after_reload(None, bath) == bath
+
+
+async def test_setup_raises_no_deprecation_or_area_repair(
+    hass: HomeAssistant, caplog
+) -> None:
+    """#9: loading a hub plus a zone logs no deprecation for Poise and leaves
+    no "own area without own name" repair for its climate entity."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="poise_system",
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_SYSTEM, CONF_BOILER_COUNT_THRESHOLD: 1},
+        title="Poise System",
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
     await hass.async_block_till_done()
-    assert ent_reg.async_get(climate.entity_id).area_id == hall
+    hass.states.async_set("sensor.room_temp", "20.0", {"device_class": "temperature"})
+    hass.states.async_set("climate.trv", "heat", _TRV)
+    with caplog.at_level(logging.WARNING):
+        await _setup(hass, _base())
+    noisy = [
+        r.getMessage()
+        for r in caplog.records
+        if "poise" in r.getMessage().lower() and "deprecated" in r.getMessage()
+    ]
+    assert not noisy, noisy
+    issues = ir.async_get(hass).issues
+    assert not [i for (_d, i) in issues if i.startswith("entity_own_area")]
