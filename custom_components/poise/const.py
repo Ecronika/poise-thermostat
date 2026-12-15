@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "poise"
-VERSION: Final = "0.196.4"
+VERSION: Final = "0.196.5"
 
 # Tick / execution (ADR-0006, ADR-0020)
 TICK_INTERVAL_S: Final = 60.0
@@ -75,6 +75,9 @@ SENSOR_FREEZE_AFTER_S: Final = (
 # floor like a frozen sensor -- fail toward warmth. Longer than a tick
 # so brief drop-outs / restarts just hold the last state.
 UNAVAILABLE_SAFE_AFTER_S: Final = 1800.0  # 30 min
+# A room/window sensor must stay unavailable this long before Poise logs or
+# raises a repair: MQTT/Zigbee entities return ~40 s AFTER HA reports running.
+UNAVAILABLE_REPORT_AFTER_S: Final = 120.0
 LOW_BATTERY_PCT: Final = 15.0
 # Below this learned time constant a sensor is likely on/near the heat source
 MIN_PLAUSIBLE_TAU_H: Final = 1.0

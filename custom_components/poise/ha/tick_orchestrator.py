@@ -103,13 +103,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from ..comfort.dual_setpoint import ComfortDecision, published_lower_cause
 from ..comfort.operative import operative_temperature
 from ..const import (
     DEFAULT_TRACE_MAX_BYTES,
+    UNAVAILABLE_REPORT_AFTER_S,
     UNAVAILABLE_SAFE_AFTER_S,
 )
 from ..control.write_economy import quantization_settle_delta
@@ -427,6 +428,12 @@ class TickOrchestrator:
         self._ports.emit_health(pending)
         raise cause
 
+    def _outage_reportable(self) -> bool:
+        """The room sensor has been unavailable for the report delay (#9)."""
+        since = self._runtime.safety.unavailable_since
+        now = self._runtime.clock.monotonic()
+        return since is not None and now - since >= UNAVAILABLE_REPORT_AFTER_S
+
     async def _run_unavailable_tick(
         self, plan: TickPlan, bindings: ZoneBindings
     ) -> dict[str, Any]:
@@ -449,9 +456,11 @@ class TickOrchestrator:
         now_mono = self._runtime.clock.monotonic()
         if self._runtime.safety.unavailable_since is None:
             self._runtime.safety.unavailable_since = now_mono
-        # During HA startup the sensor's integration may simply not be loaded
-        # yet; stay quiet until HA runs (a lasting loss still warns then).
-        if not self._ports.unavailable_logged and self._hass.state is CoreState.running:
+        outage_s = now_mono - self._runtime.safety.unavailable_since
+        # A restart or a radio blip is not worth a warning (#9); a loss that
+        # lasts the report delay still warns once.
+        reportable = outage_s >= UNAVAILABLE_REPORT_AFTER_S
+        if not self._ports.unavailable_logged and reportable:
             self._log.warning(
                 "Poise %s: room temperature sensor %s is unavailable; "
                 "holding the entity in its last state until it returns",
@@ -463,10 +472,7 @@ class TickOrchestrator:
         # (critical in external-feed mode). After the timeout, degrade to the
         # frost/mould floor -- the same safe state as a frozen sensor (fail
         # toward warmth).
-        engaged = unavailable_safe_engaged(
-            now_mono - self._runtime.safety.unavailable_since,
-            UNAVAILABLE_SAFE_AFTER_S,
-        )
+        engaged = unavailable_safe_engaged(outage_s, UNAVAILABLE_SAFE_AFTER_S)
         if engaged:
             await self._ports.write_unavailable_safe_state(bindings)
         # A user intent set via the switch/select (enabled / preset / mode)
@@ -540,7 +546,7 @@ class TickOrchestrator:
             (
                 HealthUpdate(
                     issue_id=f"sensor_unavailable_{bindings.entry_id}",
-                    active=air is None,
+                    active=air is None and self._outage_reportable(),
                     translation_key="sensor_unavailable",
                     placeholders={"entity": bindings.temp},
                 ),

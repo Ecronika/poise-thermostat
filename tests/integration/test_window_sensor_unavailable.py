@@ -23,6 +23,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.poise.clock import ManualClock
 from custom_components.poise.const import (
     CONF_ACTUATOR,
     CONF_CATEGORY,
@@ -37,6 +38,7 @@ from custom_components.poise.const import (
     CONF_TEMP_SENSOR,
     CONF_WINDOW_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 from custom_components.poise.control.window_auto import WindowAutoState
 
@@ -119,15 +121,22 @@ async def test_unavailable_sensor_raises_issue_and_falls_back_to_slope(
     coord: Any = entry.runtime_data
     issue_id = f"window_sensor_unavailable_{entry.entry_id}"
 
+    coord.runtime.clock = clock = ManualClock(1000.0)
+
     # sensor drops off the network.
     hass.states.async_set("binary_sensor.window", "unavailable", {})
     await coord.async_refresh()
     await hass.async_block_till_done()
 
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     # the slope/auto detector is now the only signal available and must be
-    # live (F4b), not permanently skipped just because a sensor is configured.
+    # live (F4b) at once, not permanently skipped just because a sensor is
+    # configured -- only the repair waits for the report delay (#9).
     assert coord.runtime.window.wa_prev_mono is not None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S)
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     # a dead sensor never reports "on" -> effective_window_open falls through
     # entirely to the (freshly-seeded, not-yet-triggered) auto signal, so the
     # zone is not incorrectly force-closed nor force-opened by the dropout

@@ -53,6 +53,7 @@ from custom_components.poise.const import (
     CONF_TEMP_SENSOR,
     CONF_WINDOW_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 
 ROOM_DATA: dict[str, Any] = {
@@ -134,6 +135,12 @@ async def _failed_tick(hass: HomeAssistant, coord: Any) -> None:
     assert coord.last_update_success is False
 
 
+def _past_report_delay(coord: Any) -> None:
+    clock = coord.runtime.clock
+    since = clock.monotonic() - UNAVAILABLE_REPORT_AFTER_S
+    coord.runtime.window.contact_unavailable_since = since
+
+
 async def test_observe_midstage_abort_transports_set_direction(
     hass: HomeAssistant,
 ) -> None:
@@ -147,6 +154,7 @@ async def test_observe_midstage_abort_transports_set_direction(
     assert _issue_get(hass, issue_id) is None
 
     hass.states.async_set(WINDOW, "unavailable", {})
+    _past_report_delay(coord)  # the repair waits UNAVAILABLE_REPORT_AFTER_S (#9)
     with patch(
         "custom_components.poise.control.window_auto.effective_window_open",
         side_effect=RuntimeError("injected in-stage failure"),
@@ -172,6 +180,7 @@ async def test_observe_midstage_abort_transports_clear_direction(
     issue_id = f"window_sensor_unavailable_{entry.entry_id}"
 
     hass.states.async_set(WINDOW, "unavailable", {})
+    _past_report_delay(coord)  # the repair waits UNAVAILABLE_REPORT_AFTER_S (#9)
     with patch(
         "custom_components.poise.control.window_auto.effective_window_open",
         side_effect=RuntimeError("injected in-stage failure"),

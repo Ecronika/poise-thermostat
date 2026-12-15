@@ -165,6 +165,8 @@ PROXY_MAP: dict[str, tuple[str, str]] = {
 # them here keeps the bijection honest instead of inventing a historical proxy
 # name. Every entry needs a reason.
 POST_RELOCATION_FIELDS: dict[tuple[str, str], str] = {
+    # v0.196.5 (#9): window-contact outage start for the repair delay.
+    ("window", "contact_unavailable_since"): "#9 window repair delay",
     # F-HUMSHADOW (phase 10) split the climate band into two boundaries, and
     # each boundary owns its own warn-once latch.
     ("diagnostics", "climate_shadow_warned"): "F-HUMSHADOW second warn-once latch",
