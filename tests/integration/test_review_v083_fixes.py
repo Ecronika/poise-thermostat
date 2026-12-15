@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 import attr
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -305,11 +305,115 @@ async def test_zone_device_nests_under_hub(hass: HomeAssistant) -> None:
     )
     zone = await _setup(hass, _base())
 
-    assert zone.runtime_data.via_device_id == (DOMAIN, hub.entry_id)
+    assert zone.runtime_data.hub_identifier == (DOMAIN, hub.entry_id)
     reg = dr.async_get(hass)
     zone_dev = _poise_device(reg, zone.entry_id)
     hub_dev = _poise_device(reg, hub.entry_id)
     assert zone_dev.via_device_id == hub_dev.id  # nested under the hub
+
+
+async def _add_hub(hass: HomeAssistant) -> MockConfigEntry:
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_SYSTEM, CONF_BOILER_COUNT_THRESHOLD: 1},
+        title="Poise System",
+    )
+    hub.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(hub.entry_id)
+    await hass.async_block_till_done()
+    return hub
+
+
+async def test_hub_added_after_zone_links_it_without_reload(
+    hass: HomeAssistant,
+) -> None:
+    """#11: a hub set up after a zone (later install, or startup order) and a
+    hub removed and added again both nest the zone -- without reloading it."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hass.states.async_set("sensor.room_temp", "20.0", {"device_class": "temperature"})
+    hass.states.async_set("climate.trv", "heat", _TRV)
+    zone = await _setup(hass, _base())
+    coord = zone.runtime_data
+    reg = dr.async_get(hass)
+    assert _poise_device(reg, zone.entry_id).via_device_id is None
+
+    hub = await _add_hub(hass)
+    hub_dev = _poise_device(reg, hub.entry_id)
+    assert _poise_device(reg, zone.entry_id).via_device_id == hub_dev.id
+    assert zone.runtime_data is coord  # linked in place, zone not reloaded
+
+    assert await hass.config_entries.async_remove(hub.entry_id)
+    await hass.async_block_till_done()
+    assert _poise_device(reg, zone.entry_id).via_device_id is None
+    hub = await _add_hub(hass)
+    hub_dev = _poise_device(reg, hub.entry_id)
+    assert _poise_device(reg, zone.entry_id).via_device_id == hub_dev.id
+    assert zone.runtime_data is coord
+
+
+async def test_hub_links_every_zone_and_a_reload_rewrites_nothing(
+    hass: HomeAssistant, caplog
+) -> None:
+    """#11 review: the hub links ALL zones set up before it (not just the
+    first), keeps every coordinator, logs no unresolved hub reference, and a
+    hub reload with correct links writes nothing to the device registry."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hub = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ENTRY_TYPE: ENTRY_TYPE_SYSTEM, CONF_BOILER_COUNT_THRESHOLD: 1},
+        title="Poise System",
+    )
+    zones = []
+    with caplog.at_level(logging.WARNING):
+        for n in range(3):
+            if n == 1:
+                # From here the hub ENTRY exists but its device does not
+                # (startup order): zones must not reference the missing hub
+                # device (HA < 2026.8 logs that) -- first zone loads the
+                # integration, so the hub is added after it to stay unloaded.
+                hub.add_to_hass(hass)
+            hass.states.async_set(
+                f"sensor.room_{n}", "20.0", {"device_class": "temperature"}
+            )
+            hass.states.async_set(f"climate.trv_{n}", "heat", _TRV)
+            entry = MockConfigEntry(
+                domain=DOMAIN,
+                unique_id=f"climate.trv_{n}",
+                title=f"Room {n}",
+                data=_base(
+                    **{
+                        CONF_NAME: f"Room {n}",
+                        CONF_TEMP_SENSOR: f"sensor.room_{n}",
+                        CONF_ACTUATOR: f"climate.trv_{n}",
+                    }
+                ),
+            )
+            entry.add_to_hass(hass)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+            zones.append((entry, entry.runtime_data))
+        assert await hass.config_entries.async_setup(hub.entry_id)
+        await hass.async_block_till_done()
+    assert not [r for r in caplog.records if "via_device" in r.getMessage()]
+    reg = dr.async_get(hass)
+    hub_dev = _poise_device(reg, hub.entry_id)
+    for entry, coord in zones:
+        assert _poise_device(reg, entry.entry_id).via_device_id == hub_dev.id
+        assert entry.runtime_data is coord
+
+    updates = []
+
+    @callback
+    def _record(event: Event) -> None:
+        if "via_device_id" in event.data.get("changes", {}):
+            updates.append(event.data)
+
+    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _record)
+    assert await hass.config_entries.async_reload(hub.entry_id)
+    await hass.async_block_till_done()
+    assert updates == []
 
 
 async def test_zone_without_hub_has_no_via_device(hass: HomeAssistant) -> None:
@@ -330,7 +434,7 @@ async def test_zone_without_hub_has_no_via_device(hass: HomeAssistant) -> None:
         },
     )
     zone = await _setup(hass, _base())
-    assert zone.runtime_data.via_device_id is None
+    assert zone.runtime_data.hub_identifier is None
 
 
 # ------------------------------------------------ H3 residual: age-based staleness

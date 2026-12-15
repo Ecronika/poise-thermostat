@@ -193,6 +193,29 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     return True
 
 
+def _link_zones_to_hub(hass: HomeAssistant, hub_entry: ConfigEntry) -> None:
+    """Issue #11: nest every zone device under the hub once the hub device
+    exists. A zone set up before the hub registered its device with no hub to
+    point at, and HA clears the link when a hub is removed; neither heals by
+    itself, and reloading the zones would cost their runtime state."""
+    from homeassistant.helpers import device_registry as dr
+
+    reg = dr.async_get(hass)
+
+    def owned(entry_id: str) -> list[dr.DeviceEntry]:
+        devices = dr.async_entries_for_config_entry(reg, entry_id)
+        return [d for d in devices if (DOMAIN, entry_id) in d.identifiers]
+
+    if not (hub := owned(hub_entry.entry_id)):
+        return
+    for zone in hass.config_entries.async_entries(DOMAIN):
+        if _is_system(zone):
+            continue
+        for device in owned(zone.entry_id):
+            if device.via_device_id != hub[0].id:
+                reg.async_update_device(device.id, via_device_id=hub[0].id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from homeassistant.const import Platform
 
@@ -224,6 +247,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.config_entries.async_forward_entry_setups(
             entry, [Platform.BINARY_SENSOR]
         )
+        _link_zones_to_hub(hass, entry)
         # E.13d: the hub needs the same single reload authority as a room.
         # Its reconfigure now only STORES the new data, so without
         # a listener the new boiler wiring would sit in the entry unused until
