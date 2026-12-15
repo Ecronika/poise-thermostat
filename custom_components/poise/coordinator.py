@@ -813,7 +813,7 @@ class PoiseCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # type: ignore[m
         return self._input_reader.capability()
 
     @property
-    def via_device_id(self) -> tuple[str, str] | None:
+    def hub_identifier(self) -> tuple[str, str] | None:
         """Device-registry link from this zone to the system hub.
 
         Returns the hub device identifier when a system entry is configured, so
@@ -828,7 +828,7 @@ class PoiseCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # type: ignore[m
     def via_device_info(self) -> dict[str, Any]:
         """``DeviceInfo`` keys for the hub link; HA 2026.8 replaced the
         ``via_device`` identifier by the hub's registry id ``via_device_id``."""
-        link = self.via_device_id
+        link = self.hub_identifier
         if link is None or (MAJOR_VERSION, MINOR_VERSION) < (2026, 8):
             return {"via_device": link} if link else {}
         devs = dr.async_entries_for_config_entry(dr.async_get(self.hass), link[1])
