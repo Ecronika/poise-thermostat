@@ -611,8 +611,10 @@ async def test_sensor_lost_at_setup_waits_for_the_delay(
         assert issues.async_get_issue(DOMAIN, issue_id) is None
 
         # continue on a manual clock from the anchor the setup tick took
-        since = coord.runtime.safety.unavailable_since
-        coord.runtime.clock = clock = ManualClock(since)
+        # (an exact float base: a real one may miss 120.0 by one ulp)
+        assert coord.runtime.safety.unavailable_since is not None
+        coord.runtime.clock = clock = ManualClock(1000.0)
+        coord.runtime.safety.unavailable_since = clock.monotonic()
         clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
         await coord.async_refresh()
         assert not [r for r in caplog.records if r.name == logger]
