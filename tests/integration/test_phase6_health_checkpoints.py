@@ -138,7 +138,7 @@ async def _failed_tick(hass: HomeAssistant, coord: Any) -> None:
 def _past_report_delay(coord: Any) -> None:
     clock = coord.runtime.clock
     since = clock.monotonic() - UNAVAILABLE_REPORT_AFTER_S
-    coord.runtime.window.contact_unavailable_since = since
+    coord.runtime.window.contact_unavailable_since = {WINDOW: since}
 
 
 async def test_observe_midstage_abort_transports_set_direction(

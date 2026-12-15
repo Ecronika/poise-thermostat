@@ -47,6 +47,7 @@ from custom_components.poise.const import (
     DOMAIN,
     ENTRY_TYPE_SYSTEM,
     UNAVAILABLE_REPORT_AFTER_S,
+    UNAVAILABLE_SAFE_AFTER_S,
 )
 from custom_components.poise.estimation.tau_trust import TauTrust
 
@@ -588,6 +589,45 @@ async def test_short_sensor_loss_stays_quiet(hass: HomeAssistant, caplog) -> Non
         warns = [r for r in caplog.records if r.name == logger]
         assert len(warns) == 1 and "unavailable" in warns[0].getMessage()
         assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_sensor_lost_at_setup_waits_for_the_delay(
+    hass: HomeAssistant, caplog
+) -> None:
+    """#9: a sensor already unavailable when the zone sets up (the restart
+    case) stays quiet until the report delay; the safe state still engages
+    exactly at its own timeout, counted from the same first tick."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hass.states.async_set("sensor.room_temp", "unavailable")
+    hass.states.async_set("climate.trv", "heat", _TRV)
+    logger = "custom_components.poise.coordinator"
+    with caplog.at_level(logging.WARNING, logger=logger):
+        entry = await _setup(hass, _base())
+        coord = entry.runtime_data
+        issue_id = f"sensor_unavailable_{entry.entry_id}"
+        issues = ir.async_get(hass)
+        assert not [r for r in caplog.records if r.name == logger]
+        assert issues.async_get_issue(DOMAIN, issue_id) is None
+
+        # continue on a manual clock from the anchor the setup tick took
+        since = coord.runtime.safety.unavailable_since
+        coord.runtime.clock = clock = ManualClock(since)
+        clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+        await coord.async_refresh()
+        assert not [r for r in caplog.records if r.name == logger]
+        assert issues.async_get_issue(DOMAIN, issue_id) is None
+        clock.advance(1)
+        await coord.async_refresh()
+        assert len([r for r in caplog.records if r.name == logger]) == 1
+        assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+        clock.advance(UNAVAILABLE_SAFE_AFTER_S - UNAVAILABLE_REPORT_AFTER_S - 1)
+        await coord.async_refresh()
+        assert not coord.data.get("unavailable_safe")
+        clock.advance(1)
+        await coord.async_refresh()
+        assert coord.data.get("unavailable_safe") is True
 
 
 def _plant_entity(ent_reg: er.EntityRegistry, entity_id: str, **changes: Any) -> None:

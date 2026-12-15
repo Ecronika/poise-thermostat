@@ -144,6 +144,7 @@ from ..runtime.tick_result import (
 from ..runtime.zone_runtime import ZoneRuntime
 from ..safety.sensor_watchdog import (
     unavailable_safe_engaged,
+    window_contact_health,
 )
 from ..trace.recorder import TraceRecorder
 from .input_reader import InputReader, parse_attr_number
@@ -428,12 +429,6 @@ class TickOrchestrator:
         self._ports.emit_health(pending)
         raise cause
 
-    def _outage_reportable(self) -> bool:
-        """The room sensor has been unavailable for the report delay (#9)."""
-        since = self._runtime.safety.unavailable_since
-        now = self._runtime.clock.monotonic()
-        return since is not None and now - since >= UNAVAILABLE_REPORT_AFTER_S
-
     async def _run_unavailable_tick(
         self, plan: TickPlan, bindings: ZoneBindings
     ) -> dict[str, Any]:
@@ -453,21 +448,9 @@ class TickOrchestrator:
         marginally sooner on a saving tick, and the plan is resolved against
         a marginally earlier device snapshot).
         """
-        now_mono = self._runtime.clock.monotonic()
-        if self._runtime.safety.unavailable_since is None:
-            self._runtime.safety.unavailable_since = now_mono
-        outage_s = now_mono - self._runtime.safety.unavailable_since
-        # A restart or a radio blip is not worth a warning (#9); a loss that
-        # lasts the report delay still warns once.
-        reportable = outage_s >= UNAVAILABLE_REPORT_AFTER_S
-        if not self._ports.unavailable_logged and reportable:
-            self._log.warning(
-                "Poise %s: room temperature sensor %s is unavailable; "
-                "holding the entity in its last state until it returns",
-                bindings.zone_name,
-                bindings.temp,
-            )
-            self._ports.unavailable_logged = True
+        # The availability gate anchored the outage and warned (#9).
+        since = self._runtime.safety.unavailable_since
+        outage_s = None if since is None else self._runtime.clock.monotonic() - since
         # A sustained loss must not hold a stale comfort setpoint indefinitely
         # (critical in external-feed mode). After the timeout, degrade to the
         # frost/mould floor -- the same safe state as a frozen sensor (fail
@@ -536,6 +519,24 @@ class TickOrchestrator:
         # discovery nor any other read of the segment runs, and that error
         # path stays read-for-read identical.
         air = self._reader.read(bindings.temp)
+        now_mono = self._runtime.clock.monotonic()
+        safety = self._runtime.safety
+        if air is None and safety.unavailable_since is None:
+            safety.unavailable_since = now_mono
+        # A restart or a radio blip is not worth a report (#9); the warning and
+        # the repair share this one decision once the loss lasts the delay.
+        since = safety.unavailable_since if air is None else None
+        reportable = (
+            since is not None and now_mono - since >= UNAVAILABLE_REPORT_AFTER_S
+        )
+        if reportable and not self._ports.unavailable_logged:
+            self._log.warning(
+                "Poise %s: room temperature sensor %s is unavailable; "
+                "holding the entity in its last state until it returns",
+                bindings.zone_name,
+                bindings.temp,
+            )
+            self._ports.unavailable_logged = True
         # Availability-gate checkpoint [1]: emitted at its EXACT statement
         # position (trivially position-identical), both directions. The
         # constraint holds by construction: the checkpoint lies BEFORE every
@@ -546,13 +547,20 @@ class TickOrchestrator:
             (
                 HealthUpdate(
                     issue_id=f"sensor_unavailable_{bindings.entry_id}",
-                    active=air is None and self._outage_reportable(),
+                    active=reportable,
                     translation_key="sensor_unavailable",
                     placeholders={"entity": bindings.temp},
                 ),
             )
         )
         if air is None:
+            # The observe stage is skipped: keep the window contacts' outage
+            # clocks running on this path too (#9).
+            contacts, rt_win = self._reader.read_windows(), self._runtime.window
+            health = window_contact_health(
+                rt_win, contacts, now_mono, bindings.entry_id
+            )
+            self._ports.emit_health((health,))
             # A fully unavailable room sensor is at least as untrustworthy as
             # an open window or a frozen reading, so it must drop the same
             # learning/window-auto anchors as the pause branch below --

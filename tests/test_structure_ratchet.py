@@ -109,8 +109,12 @@ _RATCHET: tuple[_Entry, ...] = (
         # against the unchanged 1200/900 cap; P1.4b +1 comment line.
         # P2.1 +1 comment line (the forecast-handshake condition now names
         # the None-transition half of the iff).
-        baseline_total=987,
-        baseline_code=464,
+        # v0.196.5 +14/+11 (feature growth, #9): the availability gate owns
+        # the outage anchor and the one report decision (warning + repair),
+        # and the unavailable path keeps the window contacts' outage clocks
+        # running. 991/464 -> 1005/475.
+        baseline_total=1005,
+        baseline_code=475,
         headroom=50,
         note="1200/900 total/code, reached at step O.5",
         # Plan defect found while landing O.1 (see plan section 18): O.0 froze

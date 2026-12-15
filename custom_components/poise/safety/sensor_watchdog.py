@@ -13,7 +13,16 @@ a comfort target computed from a dead value.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+from ..const import UNAVAILABLE_REPORT_AFTER_S
+from ..runtime.tick_result import HealthUpdate
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ..runtime.state import WindowRuntime
+    from ..runtime.tick_inputs import BinarySensorSnapshot
 
 
 def is_frozen(age_s: float | None, threshold_s: float) -> bool:
@@ -210,3 +219,26 @@ def should_learn(
     PREVIOUS tick's latch because the verdicts are only known later in the tick.
     """
     return not window_open and not frozen and not heating_failed and not cooling_failed
+
+
+def window_contact_health(
+    window: WindowRuntime,
+    contacts: Sequence[BinarySensorSnapshot],
+    now: float,
+    entry_id: str,
+) -> HealthUpdate:
+    """Per-contact outage clocks (#9): the repair names only the contacts
+    that have been unavailable for the report delay without a break. Only
+    the repair waits; the slope fallback reacts to the first dropout."""
+    prev = window.contact_unavailable_since
+    since = {
+        c.entity_id: prev.get(c.entity_id, now) for c in contacts if not c.available
+    }
+    window.contact_unavailable_since = since
+    failed = [e for e, t in since.items() if now - t >= UNAVAILABLE_REPORT_AFTER_S]
+    return HealthUpdate(
+        issue_id=f"window_sensor_unavailable_{entry_id}",
+        active=bool(failed),
+        translation_key="window_sensor_unavailable",
+        placeholders={"entity": ", ".join(failed)},
+    )

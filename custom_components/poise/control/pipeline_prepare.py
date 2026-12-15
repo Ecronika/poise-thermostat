@@ -71,7 +71,6 @@ from ..const import (
     LOW_BATTERY_PCT,
     MIN_PLAUSIBLE_TAU_H,
     SENSOR_FREEZE_AFTER_S,
-    UNAVAILABLE_REPORT_AFTER_S,
 )
 from ..contracts import Source
 from ..control.cooling import cooling_intent
@@ -105,7 +104,11 @@ from ..runtime.tick_result import (
     ScheduleGateResult,
     TickStageError,
 )
-from ..safety.sensor_watchdog import sensor_at_heat_source, should_learn
+from ..safety.sensor_watchdog import (
+    sensor_at_heat_source,
+    should_learn,
+    window_contact_health,
+)
 
 if TYPE_CHECKING:
     import logging
@@ -586,17 +589,7 @@ def _stage_observe_guarded(
     # dropout).
     sensor_window_open = any(bool(c.is_on) for c in inputs.windows)
     _window_sensor_unavailable = any(not c.available for c in inputs.windows)
-    prev = rt.window.contact_unavailable_since
-    since = (now if prev is None else prev) if _window_sensor_unavailable else None
-    rt.window.contact_unavailable_since = since  # delays the repair only (#9)
-    pending.append(
-        HealthUpdate(
-            issue_id=f"window_sensor_unavailable_{entry_id}",
-            active=since is not None and now - since >= UNAVAILABLE_REPORT_AFTER_S,
-            translation_key="window_sensor_unavailable",
-            placeholders={"entity": ", ".join(windows)},
-        )
-    )
+    pending.append(window_contact_health(rt.window, inputs.windows, now, entry_id))
     # A healthy, configured sensor is authoritative (ADR-0041 §2 exclusivity)
     # and ``observe_window_auto`` below will not step the slope detector again
     # while it stays healthy -- so ``step_window_auto``'s own anti-stick

@@ -123,6 +123,13 @@ class HealthReporter:
         placeholders: dict[str, str] | None = None,
     ) -> None:
         """Raise/clear a Home Assistant repair issue on transitions (ADR-0012)."""
+        if active and issue_id in self._issues and placeholders is not None:
+            # A raised issue only needs its text refreshed when that changed
+            # (which window contact is down, #9); HA updates it in place.
+            raised = ir.async_get(self._hass).async_get_issue(DOMAIN, issue_id)
+            if raised is None or raised.translation_placeholders == placeholders:
+                return
+            self._issues.discard(issue_id)
         if active and issue_id not in self._issues:
             self._issues.add(issue_id)
             ir.async_create_issue(

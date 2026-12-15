@@ -288,7 +288,7 @@
     },
     "window_sensor_unavailable": {
       "title": "Poise: Fenstersensor nicht verfügbar",
-      "description": "Der/die konfigurierte(n) Fenstersensor(en) `{entity}` sind nicht verfügbar, daher kann Poise für diesen Raum keinen echten Auf/Zu-Zustand lesen. Poise weicht auf die slope-basierte Auto-Erkennung aus (heizt wie ohne Sensor), bis er zurückkehrt. Prüfe Sensor bzw. Gerät — der Hinweis verschwindet danach automatisch."
+      "description": "Der/die Fenstersensor(en) `{entity}` sind seit mindestens zwei Minuten nicht verfügbar, daher kann Poise für diesen Raum keinen echten Auf/Zu-Zustand lesen. Poise weicht auf die slope-basierte Auto-Erkennung aus (heizt wie ohne Sensor), bis er zurückkehrt. Prüfe Sensor bzw. Gerät — der Hinweis verschwindet danach automatisch."
     },
     "device_schedule": {
       "title": "Poise: Eigener Zeitplan des Thermostats aktiv",

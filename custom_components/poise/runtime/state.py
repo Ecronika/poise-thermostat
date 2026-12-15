@@ -340,7 +340,8 @@ class WindowRuntime:
     # Monotonic stamp of the current open episode's rising edge; gates the
     # mould write-floor for its first WINDOW_MOULD_SUPPRESS_S.
     window_open_since: float | None = None
-    contact_unavailable_since: float | None = None  # report delay (#9)
+    # Per-contact outage start [monotonic] for the repair delay (#9).
+    contact_unavailable_since: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

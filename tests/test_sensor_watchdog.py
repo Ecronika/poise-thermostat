@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from custom_components.poise.runtime.state import WindowRuntime
+from custom_components.poise.runtime.tick_inputs import BinarySensorSnapshot
 from custom_components.poise.safety.sensor_watchdog import (
     is_frozen,
     sensor_source_handback_due,
     sensor_source_handback_target,
     unavailable_safe_engaged,
+    window_contact_health,
 )
 
 
@@ -191,3 +194,43 @@ def test_handback_target_is_none_once_the_select_is_internal() -> None:
         )
         is None
     )
+
+
+def _contacts(**available: bool) -> tuple[BinarySensorSnapshot, ...]:
+    return tuple(
+        BinarySensorSnapshot(
+            f"binary_sensor.{name}", is_on=None if not up else False, available=up
+        )
+        for name, up in available.items()
+    )
+
+
+def _down(window: WindowRuntime, now: float, **available: bool) -> list[str]:
+    update = window_contact_health(window, _contacts(**available), now, "e")
+    assert update.issue_id == "window_sensor_unavailable_e"
+    assert update.placeholders is not None
+    return update.placeholders["entity"].split(", ") if update.active else []
+
+
+def test_window_contacts_keep_their_own_outage_clock() -> None:
+    """#9 review R01: two overlapping outages of 90 s each never add up to a
+    repair; each contact is timed on its own."""
+    w = WindowRuntime()
+    assert _down(w, 0.0, a=False, b=True) == []
+    assert _down(w, 60.0, a=False, b=False) == []
+    assert _down(w, 90.0, a=True, b=False) == []
+    assert _down(w, 120.0, a=True, b=False) == []  # b is down for 60 s only
+    assert _down(w, 150.0, a=True, b=True) == []
+    assert w.contact_unavailable_since == {}
+
+
+def test_window_repair_names_only_the_contacts_down_for_the_delay() -> None:
+    """#9 review R03: the repair names the failed contact, not every one."""
+    w = WindowRuntime()
+    _down(w, 0.0, a=False, b=True, c=False)
+    assert _down(w, 60.0, a=False, b=True, c=True) == []
+    assert _down(w, 120.0, a=False, b=False, c=True) == ["binary_sensor.a"]
+    assert _down(w, 240.0, a=False, b=False, c=True) == [
+        "binary_sensor.a",
+        "binary_sensor.b",
+    ]
