@@ -829,11 +829,14 @@ class PoiseCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # type: ignore[m
         """``DeviceInfo`` keys for the hub link; HA 2026.8 replaced the
         ``via_device`` identifier by the hub's registry id ``via_device_id``."""
         link = self.hub_identifier
-        if link is None or (MAJOR_VERSION, MINOR_VERSION) < (2026, 8):
-            return {"via_device": link} if link else {}
-        devs = dr.async_entries_for_config_entry(dr.async_get(self.hass), link[1])
+        reg = dr.async_get(self.hass)
+        devs = dr.async_entries_for_config_entry(reg, link[1]) if link else []
         hub = next((d.id for d in devs if link in d.identifiers), None)
-        return {"via_device_id": hub} if hub else {}
+        if hub is None:  # no hub device yet: the hub links the zone later (#11)
+            return {}
+        if (MAJOR_VERSION, MINOR_VERSION) < (2026, 8):
+            return {"via_device": link}
+        return {"via_device_id": hub}
 
     @property
     def climate_mode(self) -> str:
