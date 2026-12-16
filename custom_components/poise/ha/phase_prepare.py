@@ -952,12 +952,11 @@ class PreparePhase:
             # publishes it, rounded). Only a real room reading and an RH within
             # 0-100 % feed it; anything else holds the mean.
             hum = self._runtime.humidity
-            rh = ing.rh if ing.reading.sensor_ok else None
-            rh = rh if rh is not None and 0.0 <= rh <= 100.0 else None
+            rh = ing.rh if ing.rh is not None and 0.0 <= ing.rh <= 100.0 else None
             hum.surface_rh_mean, hum.surface_rh_mono = advance_surface_mean(
                 hum.surface_rh_mean,
                 None
-                if rh is None
+                if rh is None or not ing.reading.sensor_ok
                 else 100.0 * surface_relative_humidity(ing.room, rh, ing.t_out_eff),
                 anchor_s=hum.surface_rh_mono,
                 now_s=ing.now,
@@ -969,7 +968,7 @@ class PreparePhase:
                 room_decide=op.room_decide,
                 t_rm_eff=ing.t_rm_eff,
                 t_mrt=ing.t_mrt,
-                rh=ing.rh,
+                rh=rh,  # #16: an impossible RH is no humidity data at all
                 eff_cool=wt.eff_cool,
                 mode=wt.mode,
                 window_open=obs.window_open,
@@ -994,8 +993,7 @@ class PreparePhase:
                 # conservative there), the measured one for the humidity pair.
                 t_out_measured=ing.t_out_measured,
                 rh_out=self._outdoor_rh(bindings),
-                # Already advanced above; elapsed 0 makes the band publish it.
-                surface_rh_mean_prev=hum.surface_rh_mean,
+                surface_rh_mean=hum.surface_rh_mean,
                 co2=None,  # ADR-0049 §1 backend not built yet -> rule 4 inert
                 prev_vent_active=self._runtime.humidity.vent_active,
                 prev_vent_reason=self._runtime.humidity.vent_reason,

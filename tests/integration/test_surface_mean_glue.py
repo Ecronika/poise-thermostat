@@ -25,6 +25,7 @@ from custom_components.poise.const import (
     CONF_COMFORT_BASE,
     CONF_HUMIDITY_SENSOR,
     CONF_NAME,
+    CONF_OUTDOOR_HUMIDITY_SENSOR,
     CONF_OUTDOOR_SENSOR,
     CONF_TEMP_SENSOR,
     DOMAIN,
@@ -33,12 +34,13 @@ from custom_components.poise.const import (
 _TAU_S = 48 * 3600.0
 
 
-async def _setup(hass: HomeAssistant) -> Any:
+async def _setup(hass: HomeAssistant, *, rh: str = "60") -> Any:
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_hvac_mode")
     hass.states.async_set("sensor.room_temp", "21", {"device_class": "temperature"})
-    hass.states.async_set("sensor.rh", "60", {"device_class": "humidity"})
+    hass.states.async_set("sensor.rh", rh, {"device_class": "humidity"})
     hass.states.async_set("sensor.outdoor", "5", {"device_class": "temperature"})
+    hass.states.async_set("sensor.outdoor_rh", "80", {"device_class": "humidity"})
     hass.states.async_set(
         "climate.trv",
         "heat",
@@ -61,6 +63,7 @@ async def _setup(hass: HomeAssistant) -> Any:
             CONF_ACTUATOR: "climate.trv",
             CONF_HUMIDITY_SENSOR: "sensor.rh",
             CONF_OUTDOOR_SENSOR: "sensor.outdoor",
+            CONF_OUTDOOR_HUMIDITY_SENSOR: "sensor.outdoor_rh",
             CONF_CATEGORY: "II",
             CONF_COMFORT_BASE: 21.0,
             CONF_CLIMATE_MODE: "auto",
@@ -150,3 +153,24 @@ async def test_mean_survives_a_reload_at_full_precision(
     assert restored is not coord
     assert restored.runtime.humidity.surface_rh_mean == stored  # setup tick: re-anchor
     assert restored.runtime.humidity.surface_rh_mono is not None
+
+
+async def test_invalid_humidity_on_the_first_tick_seeds_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """A new zone whose first RH reading is impossible publishes no mean and no
+    mould advice; the first valid reading then seeds it (#19 re-review)."""
+    coord = await _setup(hass, rh="130")
+    hum = coord.runtime.humidity
+    assert hum.surface_rh_mean is None
+    assert hum.surface_rh_mono is None
+    attrs = hass.states.get("climate.room").attributes
+    assert attrs["surface_rh_mean"] is None
+    assert attrs["abs_humidity_gm3"] is None  # no fictitious drying potential
+    assert attrs["vent_reason"] != "mold_risk"
+
+    hass.states.async_set("sensor.rh", "60", {"device_class": "humidity"})
+    await coord.async_refresh()
+    assert hum.surface_rh_mean is not None
+    attrs = hass.states.get("climate.room").attributes
+    assert attrs["surface_rh_mean"] == round(hum.surface_rh_mean, 2)

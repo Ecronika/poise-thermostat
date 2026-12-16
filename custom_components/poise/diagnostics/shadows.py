@@ -73,8 +73,6 @@ from ..comfort.pmv import (
 )
 from ..comfort.ventilation import (
     DEFAULT_DRY_WARN_GM3,
-    DEFAULT_SURFACE_TAU_MIN,
-    ewma_step,
     ventilation_advise,
 )
 from ..control.reference_offset import compensated_setpoint
@@ -423,8 +421,9 @@ def compose_climate_band(
     t_out_eff: float | None = None,
     t_out_measured: float | None = None,
     rh_out: float | None = None,
-    surface_rh_mean_prev: float | None = None,
-    surface_elapsed_min: float = 0.0,
+    # #16: the FINAL mean, advanced by the caller (``advance_surface_mean``);
+    # the band only consumes and publishes it, None included.
+    surface_rh_mean: float | None = None,
     co2: float | None = None,
     prev_vent_active: bool = False,
     prev_vent_reason: str = "",
@@ -552,16 +551,7 @@ def compose_climate_band(
         if rh is not None and t_out_eff is not None
         else None
     )
-    surface_mean = (
-        ewma_step(
-            surface_rh_mean_prev,
-            surface_pct,
-            surface_elapsed_min,
-            DEFAULT_SURFACE_TAU_MIN,
-        )
-        if surface_pct is not None
-        else surface_rh_mean_prev
-    )
+    surface_mean = surface_rh_mean
     # ADR-0071: the safe-RH ceiling is solved for the LIVE critical humidity of
     # the surface, not for a fixed 80 %. ``critical_rh`` is a pure function of
     # the surface temperature and the substrate class — no dose state enters it
