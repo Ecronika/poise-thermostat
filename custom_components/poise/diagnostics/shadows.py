@@ -57,10 +57,10 @@ from ..comfort.mold import (
     surface_temperature,
 )
 from ..comfort.mould_risk import (
-    ACUTE_WET_HOURS,
     DEFAULT_SUBSTRATE,
     INDEX_ENGAGE,
     SUBSTRATES,
+    acute_wet,
     critical_rh,
     required_air_temperature,
 )
@@ -144,7 +144,7 @@ def _mould_reason(
         return "no_humidity"
     if not engaged:
         return "clear"
-    if index < INDEX_ENGAGE and wet_hours >= ACUTE_WET_HOURS:
+    if index < INDEX_ENGAGE and acute_wet(wet_hours):
         return "acute"
     return "index"
 
@@ -593,6 +593,9 @@ def compose_climate_band(
             f_rsi=DEFAULT_F_RSI,
             spec=_MOULD_SPEC,
         )
+    # #17: ``mould_engaged`` is the hysteresis CARRY; held while the humidity
+    # is unknown it is no floor, so it is published only with a reading.
+    mould_engaged = mould_engaged and rh is not None
     mold_min = required if mould_engaged else None
     mold_capped = required_capped if mould_engaged else False
     mould_reason = _mould_reason(

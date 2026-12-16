@@ -15,6 +15,7 @@ from custom_components.poise.comfort.mould_risk import (
     SUBSTRATES,
     WARM_START_INDEX,
     SubstrateClass,
+    acute_wet,
     critical_rh,
     evaluate,
     index_step,
@@ -178,7 +179,7 @@ def test_index_step_decline_uses_the_class_factor() -> None:
 def test_index_step_plateau_between_6_and_24_dry_hours() -> None:
     # The reason a daily airing routine does not reset the dose: between 6 h
     # and 24 h of dryness the colony survives and the index does not move.
-    for dry_hours in (6.5, 12.0, 24.0):
+    for dry_hours in (7.0, 12.0, 24.0):  # whole 1 h steps inside 6..24 h
         assert index_step(
             3.0,
             t_surface=15.0,
@@ -187,6 +188,28 @@ def test_index_step_plateau_between_6_and_24_dry_hours() -> None:
             dry_hours=dry_hours,
             spec=SENSITIVE,
         ) == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize(
+    ("dry_hours", "fast_h", "slow_h"),
+    [(6.5, 0.5, 0.0), (24.5, 0.0, 0.5), (8.0, 3.0, 0.0)],
+)
+def test_index_step_splits_a_step_at_the_phase_boundaries(
+    dry_hours: float, fast_h: float, slow_h: float
+) -> None:
+    """#18: a real-time step crossing 6 h or 24 h of dryness books each share
+    at its own rate (a 5 h step ending at 8 h: 3 h fast, 2 h plateau)."""
+    dt_h = 1.0 if dry_hours != 8.0 else 5.0
+    result = index_step(
+        3.0,
+        t_surface=15.0,
+        rh_surface=50.0,
+        dt_h=dt_h,
+        dry_hours=dry_hours,
+        spec=SENSITIVE,
+    )
+    expected = (DECLINE_LT_6H * fast_h + DECLINE_GT_24H * slow_h) * SENSITIVE.decline
+    assert result - 3.0 == pytest.approx(expected)
 
 
 def test_index_step_slow_decline_beyond_24_dry_hours() -> None:
@@ -394,3 +417,108 @@ def test_evaluate_warm_start_selects_the_post_germination_k1_branch() -> None:
         )
 
     assert step(WARM_START_INDEX) > step(0.0)
+
+
+# --- #17 / #18: carry through an outage, zero-length steps, real time -------
+
+
+def test_humidity_outage_keeps_the_hysteresis_carry() -> None:
+    """#17: blind means no floor, but the carry is the previous verdict."""
+    risk = evaluate(
+        t_room=21.0,
+        rh_room=None,
+        t_out=5.0,
+        index=1.8,
+        wet_hours=0.0,
+        dry_hours=2.0,
+        dt_h=1.0 / 60,
+        was_engaged=True,
+    )
+    assert (risk.engaged, risk.floor, risk.hold) == (False, None, True)
+    clear = evaluate(
+        t_room=21.0,
+        rh_room=40.0,
+        t_out=5.0,
+        index=1.8,
+        wet_hours=0.0,
+        dry_hours=2.0,
+        dt_h=1.0 / 60,
+        was_engaged=risk.hold,
+    )
+    assert clear.engaged and clear.hold  # the hysteresis holds down to 1.5
+
+
+def test_zero_length_step_books_nothing() -> None:
+    """#18: the first sample after a restart must not wipe 47 wet hours."""
+    kw = dict(t_room=21.0, t_out=5.0, index=1.2, wet_hours=47.0, dry_hours=0.0)
+    risk = evaluate(rh_room=40.0, dt_h=0.0, was_engaged=False, **kw)  # type: ignore[arg-type]
+    assert (risk.index, risk.wet_hours, risk.dry_hours) == (1.2, 47.0, 0.0)
+    again = evaluate(rh_room=40.0, dt_h=0.0, was_engaged=False, **kw)  # type: ignore[arg-type]
+    assert again == risk  # idempotent
+
+
+@pytest.mark.parametrize("step_s", [15.0, 60.0, 300.0])
+def test_acute_backstop_at_exactly_48h_for_every_interval(step_s: float) -> None:
+    """#18: 48 h of 60 s steps sums to 47.99999999999856 h — the backstop must
+    still engage at exactly 48 h, whatever the evaluation interval."""
+    wet = 0.0
+    for _ in range(round(ACUTE_WET_HOURS * 3600 / step_s)):
+        wet += step_s / 3600.0
+    assert acute_wet(wet)
+    assert not acute_wet(wet - step_s / 3600.0)
+
+
+def test_index_does_not_depend_on_the_evaluation_interval() -> None:
+    """#18: one day wet then one day dry, at 60 s vs 300 s steps."""
+
+    def run(step_s: float) -> float:
+        index, wet, dry = WARM_START_INDEX, 0.0, 0.0
+        for rh in (75.0, 40.0):
+            for _ in range(round(24 * 3600 / step_s)):
+                r = evaluate(
+                    t_room=20.0,
+                    rh_room=rh,
+                    t_out=0.0,
+                    index=index,
+                    wet_hours=wet,
+                    dry_hours=dry,
+                    dt_h=step_s / 3600.0,
+                    was_engaged=False,
+                )
+                index, wet, dry = r.index, r.wet_hours, r.dry_hours
+        return index
+
+    assert run(60.0) == pytest.approx(run(300.0), abs=1e-3)
+
+
+@pytest.mark.parametrize("step_s", [15.0, 60.0, 300.0])
+def test_growth_across_index_one_does_not_depend_on_the_interval(
+    step_s: float,
+) -> None:
+    """#18 review: from 0.95 the k1 factor switches at 1.0 inside a step; with a
+    single rate per step 15 s gave 1.99888 (released) and 300 s 2.00834
+    (engaged). The 1 s sub-steps make all intervals agree, decision included."""
+    index, wet, dry, held = 0.95, 0.0, 0.0, False
+    for _ in range(round(95 * 60 / step_s)):
+        r = evaluate(
+            t_room=23.0,
+            rh_room=90.0,
+            t_out=-5.0,
+            index=index,
+            wet_hours=wet,
+            dry_hours=dry,
+            dt_h=step_s / 3600.0,
+            was_engaged=held,
+        )
+        index, wet, dry, held = r.index, r.wet_hours, r.dry_hours, r.hold
+    assert index == pytest.approx(1.997979423833894, abs=1e-9)
+    assert held is False
+
+
+def test_wet_surface_outside_the_growth_window_declines_at_the_first_rate() -> None:
+    """A wet surface outside the growth window (here > 50 °C) cannot grow and
+    accrues no dry time; it declines at the first-phase rate, as before #18."""
+    result = index_step(
+        3.0, t_surface=55.0, rh_surface=95.0, dt_h=1.0, dry_hours=0.0, spec=SENSITIVE
+    )
+    assert result - 3.0 == pytest.approx(DECLINE_LT_6H * SENSITIVE.decline)

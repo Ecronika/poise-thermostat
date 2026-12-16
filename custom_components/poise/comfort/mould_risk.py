@@ -66,8 +66,18 @@ INDEX_RELEASE: Final[float] = 1.5
 INDEX_MAX: Final[float] = 6.0
 # Acute backstop. The index is a dose and needs weeks; a bathroom that is
 # soaking wet for two straight days must be answered on day 1, independent of
-# whatever index the zone has learned so far (ADR-0071 §5).
+# whatever index the zone has learned so far (ADR-0071 §5). Counted as the
+# accumulated OBSERVED wet time since the last observed dry phase: a humidity
+# outage freezes it, so it does not prove an unbroken wet spell (#18).
 ACUTE_WET_HOURS: Final[float] = 48.0
+# #18: summed real elapsed time carries float noise (48 h of 60 s steps sums
+# to 47.99999999999856 h). The switching decision must not depend on the
+# evaluation interval, so the comparison allows this much (~3.6 µs).
+_WET_HOURS_EPS: Final[float] = 1e-9
+# #18: growth is integrated in 1 s Euler sub-steps. Its rate depends on the
+# index itself (k1 switches at 1.0, k2 throttles towards M_max), so one rate
+# for a whole 5 min step would make the dose depend on the evaluation interval.
+_GROWTH_SUBSTEP_H: Final[float] = 1.0 / 3600.0
 # Carried over from ADR-0062: the floor must not chase the singularity of a
 # near-saturated wall to absurd setpoints. Hitting it is reported (``capped``),
 # not silently swallowed.
@@ -249,17 +259,24 @@ def index_step(
     """
     rh_crit = critical_rh(t_surface, spec)
     if rh_surface >= rh_crit and _T_GROWTH_MIN < t_surface < _T_GROWTH_MAX:
-        delta = _growth_per_hour(index, t_surface, rh_surface, spec) * dt_h
+        n = max(1, round(dt_h / _GROWTH_SUBSTEP_H))
+        for _ in range(n):
+            index += _growth_per_hour(index, t_surface, rh_surface, spec) * dt_h / n
+        delta = 0.0
+    elif rh_surface >= rh_crit:
+        # Wet, but outside the growth window (frozen or > 50 °C surface): no
+        # dry time accrues, and the index declines at the first-phase rate as
+        # it always did — kept explicit, the phase split below needs dry time.
+        delta = DECLINE_LT_6H * spec.decline * dt_h
     else:
-        if dry_hours <= 6.0:
-            rate = DECLINE_LT_6H
-        elif dry_hours <= 24.0:
-            rate = 0.0
-        else:
-            rate = DECLINE_GT_24H
+        # ``dry_hours`` already includes this step. #18: a step that crosses
+        # the 6 h / 24 h phase boundary is split, each share at its own rate.
+        start = max(dry_hours - dt_h, 0.0)
+        fast = max(0.0, min(dry_hours, 6.0) - start)
+        slow = max(0.0, dry_hours - max(start, 24.0))
         # C_mat: a resistant material barely loses its (small) index again —
         # the decline scales with the same class factor as the growth.
-        delta = rate * spec.decline * dt_h
+        delta = (DECLINE_LT_6H * fast + DECLINE_GT_24H * slow) * spec.decline
     return min(max(index + delta, 0.0), INDEX_MAX)
 
 
@@ -326,6 +343,11 @@ def required_air_temperature(
     return hi, False
 
 
+def acute_wet(wet_hours: float) -> bool:
+    """The acute backstop, independent of the evaluation interval (#18)."""
+    return wet_hours >= ACUTE_WET_HOURS - _WET_HOURS_EPS
+
+
 @dataclass(frozen=True, slots=True)
 class MouldRisk:
     """One tick's mould verdict — the single value the rest of Poise consumes."""
@@ -334,6 +356,9 @@ class MouldRisk:
     wet_hours: float  # advanced hours above critical_rh (0 while dry)
     dry_hours: float  # advanced hours below critical_rh (0 while wet)
     engaged: bool  # is the protective floor active?
+    # #17: the hysteresis carry for the next tick — the verdict, or while the
+    # humidity is unknown the PREVIOUS one, so an outage cannot release it.
+    hold: bool
     floor: float | None  # required minimum air temperature, None when not engaged
     capped: bool  # floor hit FLOOR_CEILING_C -> protection insufficient
     surface_rh: float  # this tick's surface relative humidity [%]
@@ -374,6 +399,7 @@ def evaluate(
             wet_hours=wet_hours,
             dry_hours=dry_hours,
             engaged=False,
+            hold=was_engaged,
             floor=None,
             capped=False,
             surface_rh=0.0,
@@ -385,26 +411,28 @@ def evaluate(
     # ventilation/humidity axis and must not fork.
     surface_rh = surface_relative_humidity(t_room, rh_room, t_out, f_rsi) * 100.0
 
-    if surface_rh >= rh_crit:
-        wet_hours += dt_h
-        dry_hours = 0.0
-    else:
-        dry_hours += dt_h
-        wet_hours = 0.0
-
-    index = index_step(
-        index,
-        t_surface=t_si,
-        rh_surface=surface_rh,
-        dt_h=dt_h,
-        dry_hours=dry_hours,
-        spec=spec,
-    )
+    # #18: a zero-length step (first sample, restart, gap) books nothing — not
+    # even a wet/dry change, which the next real interval books instead.
+    if dt_h > 0.0:
+        if surface_rh >= rh_crit:
+            wet_hours += dt_h
+            dry_hours = 0.0
+        else:
+            dry_hours += dt_h
+            wet_hours = 0.0
+        index = index_step(
+            index,
+            t_surface=t_si,
+            rh_surface=surface_rh,
+            dt_h=dt_h,
+            dry_hours=dry_hours,
+            spec=spec,
+        )
 
     if index >= INDEX_ENGAGE:
         engaged, reason = True, "index"
-    elif wet_hours >= ACUTE_WET_HOURS:
-        # Acute backstop: two days of continuous wetness acts on day 1, before
+    elif acute_wet(wet_hours):
+        # Acute backstop: two days of observed wetness act on day 1, before
         # the slow dose has had any chance to climb.
         engaged, reason = True, "acute"
     elif was_engaged and index >= INDEX_RELEASE:
@@ -425,6 +453,7 @@ def evaluate(
         wet_hours=wet_hours,
         dry_hours=dry_hours,
         engaged=engaged,
+        hold=engaged,
         floor=floor,
         capped=capped,
         surface_rh=surface_rh,

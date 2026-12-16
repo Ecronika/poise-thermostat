@@ -46,7 +46,7 @@ accumulators) is ONE sequential prefix parse in a fixed restore order —
 -> ``outcome_stats`` -> ``regulation_quality`` -> ``comfort_activation`` ->
 ``ref_offset`` -> ``tau_settle`` -> ``hdh_savings`` -> ``dry_active`` ->
 ``vent_active`` -> ``surface_rh_mean`` -> ``mould_index`` ->
-``mould_wet_hours`` -> ``mould_dry_hours``.  The FIRST structural
+``mould_wet_hours`` -> ``mould_dry_hours`` -> ``mould_engaged``.  The FIRST structural
 throw stops the parse: every model parsed before the throwing key is kept,
 every later field stays undecoded (``None``), and it can never cost the
 user-intent sections.  The original exception is surfaced as
@@ -57,6 +57,7 @@ record stay with the caller.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
@@ -97,6 +98,7 @@ PAYLOAD_KEYS: Final[tuple[str, ...]] = (
     "mould_index",
     "mould_wet_hours",
     "mould_dry_hours",
+    "mould_engaged",
     "window_bypass",
     "preset",
     "enabled",
@@ -204,6 +206,7 @@ class PersistedZoneState:
     mould_index: float = 1.0
     mould_wet_hours: float = 0.0
     mould_dry_hours: float = 0.0
+    mould_engaged: bool = False  # #17: the hysteresis carry
     # ADR-0068 U3 fan-stage echo baselines (defaulted: additive)
     last_commanded_fan: str | None = None
     prev_device_fan: str | None = None
@@ -256,6 +259,7 @@ class PersistedZoneState:
             "mould_index": self.mould_index,  # ADR-0071 §4 VTT dose model
             "mould_wet_hours": self.mould_wet_hours,
             "mould_dry_hours": self.mould_dry_hours,
+            "mould_engaged": self.mould_engaged,
             "window_bypass": self.window_bypass,
             "preset": self.preset.value,
             "enabled": self.enabled,
@@ -428,6 +432,7 @@ class DiagnosticsSection:
     mould_index: float | None = None
     mould_wet_hours: float | None = None
     mould_dry_hours: float | None = None
+    mould_engaged: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -628,21 +633,46 @@ def _decode_models(
         srm = data.get("surface_rh_mean")
         if isinstance(srm, int | float):
             diag["surface_rh_mean"] = float(srm)
-        # ADR-0071 §4: an old payload has none of these three keys — each
-        # stays undecoded (``None``) and the caller applies the dataclass
-        # warm-start default (1.0 / 0.0 / 0.0), never an error.
-        mi = data.get("mould_index")
-        if isinstance(mi, int | float):
-            diag["mould_index"] = float(mi)
-        mwh = data.get("mould_wet_hours")
-        if isinstance(mwh, int | float):
-            diag["mould_wet_hours"] = float(mwh)
-        mdh = data.get("mould_dry_hours")
-        if isinstance(mdh, int | float):
-            diag["mould_dry_hours"] = float(mdh)
+        # ADR-0071 §4: an old payload has none of these keys — they stay
+        # undecoded (``None``) and the caller keeps the dataclass warm start
+        # (1.0 / 0.0 / 0.0, not engaged), never an error. #17: the dose is
+        # one state, taken whole or not at all — a bool, a non-finite number,
+        # an index outside 0..6, negative hours or wet AND dry at once is a
+        # corrupt store, and the warm start beats a fabricated history.
+        dose = _plausible_dose(
+            data.get("mould_index"),
+            data.get("mould_wet_hours"),
+            data.get("mould_dry_hours"),
+        )
+        me = data.get("mould_engaged")
+        if dose is not None:  # the carry only travels with a plausible dose
+            mi, mwh, mdh = dose
+            diag["mould_index"], diag["mould_wet_hours"] = mi, mwh
+            diag["mould_dry_hours"] = mdh
+            if isinstance(me, bool):
+                diag["mould_engaged"] = me
     except Exception as err:  # first structural throw stops the parse
         return LearningSection(**learn), DiagnosticsSection(**diag), err
     return LearningSection(**learn), DiagnosticsSection(**diag), None
+
+
+def _plausible_dose(
+    index: object, wet: object, dry: object
+) -> tuple[float, float, float] | None:
+    """The stored VTT dose, or None when any part is implausible (#17)."""
+    out: list[float] = []
+    for v in (index, wet, dry):
+        if (
+            isinstance(v, bool)
+            or not isinstance(v, int | float)
+            or not math.isfinite(v)
+        ):
+            return None
+        out.append(float(v))
+    mi, mwh, mdh = out
+    if not 0.0 <= mi <= 6.0 or mwh < 0.0 or mdh < 0.0 or (mwh > 0.0 and mdh > 0.0):
+        return None
+    return mi, mwh, mdh
 
 
 def decode(raw: object, *, now_wall: float) -> DecodedPersistence:

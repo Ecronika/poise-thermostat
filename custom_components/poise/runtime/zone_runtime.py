@@ -676,6 +676,15 @@ class ZoneRuntime:
             self.humidity.vent_active = diag.vent_active  # ADR-0066 advice latch
         if diag.surface_rh_mean is not None:
             self.humidity.surface_rh_mean = diag.surface_rh_mean  # ~48 h EWMA
+        # #17: the VTT dose (validated whole by the codec) and its carry.
+        if diag.mould_index is not None:
+            self.humidity.mould_index = diag.mould_index
+        if diag.mould_wet_hours is not None:
+            self.humidity.mould_wet_hours = diag.mould_wet_hours
+        if diag.mould_dry_hours is not None:
+            self.humidity.mould_dry_hours = diag.mould_dry_hours
+        if diag.mould_engaged is not None:
+            self.humidity.mould_engaged = diag.mould_engaged
 
     def seed_ekf_cold_start(
         self,

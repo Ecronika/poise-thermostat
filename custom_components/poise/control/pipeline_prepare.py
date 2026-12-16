@@ -326,6 +326,9 @@ def stage_ingest(
         )
         t_rm_eff = t_rm if t_rm is not None else t_out_eff
         rh = inputs.humidity.value
+        # #17: a physically impossible RH is no reading at all, for every
+        # consumer alike (dose, floor, dry decision, advice).
+        rh = rh if rh is not None and 0.0 <= rh <= 100.0 else None
         # solar disturbance q_solar (normalised, ADR-0010): internal
         # clear-sky estimate always runs; a measured irradiance sensor
         # overrides the value used (shadow-estimator principle, ADR-0026).
@@ -770,7 +773,7 @@ def stage_safety_floors(
             mould_index=risk.index,
             mould_wet_hours=risk.wet_hours,
             mould_dry_hours=risk.dry_hours,
-            mould_engaged=risk.engaged,
+            mould_engaged=risk.hold,  # the carry, kept through an outage (#17)
             mould_reason=risk.reason,
             health_updates=tuple(pending),
         )

@@ -581,6 +581,7 @@ class TickOrchestrator:
             self._runtime.window.wa_ref_mono = None
             self._runtime.window.wa_prev_mono = None
             self._runtime.humidity.surface_rh_mono = None  # #16: not observed
+            self._runtime.humidity.mould_mono = None  # #18: nor for the dose
             return TickPlan(
                 actuator_plan=None,
                 external_temperature_plan=None,

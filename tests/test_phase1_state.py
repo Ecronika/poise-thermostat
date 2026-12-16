@@ -85,6 +85,7 @@ EXPECTED_PERSISTED: dict[type[Any], frozenset[str]] = {
             "mould_index",
             "mould_wet_hours",
             "mould_dry_hours",
+            "mould_engaged",
         }
     ),
     CompressorRuntime: frozenset({"multi_lifecycle"}),
