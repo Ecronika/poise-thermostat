@@ -580,6 +580,7 @@ class TickOrchestrator:
             self._runtime.window.wa_ref_room = None
             self._runtime.window.wa_ref_mono = None
             self._runtime.window.wa_prev_mono = None
+            self._runtime.humidity.surface_rh_mono = None  # #16: not observed
             return TickPlan(
                 actuator_plan=None,
                 external_temperature_plan=None,

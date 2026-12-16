@@ -593,7 +593,7 @@ def _climate_band(
     t_out_eff: float | None = None,
     t_out_measured: float | None | object = _MEASURED_MIRRORS_EFF,
     rh_out: float | None = None,
-    surface_rh_mean_prev: float | None = None,
+    surface_rh_mean: float | None = None,
     # ADR-0071: the dose state the floors stage advanced this tick. Absent by
     # default — a fresh zone is at the warm start and NOT engaged, so no floor
     # reaches the composition at all.
@@ -629,8 +629,7 @@ def _climate_band(
             t_out_eff if t_out_measured is _MEASURED_MIRRORS_EFF else t_out_measured
         ),
         rh_out=rh_out,
-        surface_rh_mean_prev=surface_rh_mean_prev,
-        surface_elapsed_min=1.0,
+        surface_rh_mean=surface_rh_mean,
         occupied=True,
         presence_level="present",
         absent_min=3.21,
@@ -665,7 +664,7 @@ def test_bound_cooling_edge_turns_free_cooling_into_a_mold_guard() -> None:
         window_open=True,
         t_out_eff=14.0,
         rh_out=70.0,  # absolutely drier outside — airing would not import water
-        surface_rh_mean_prev=72.0,  # 48-h mean still under the rule-1 line
+        surface_rh_mean=72.0,  # 48-h mean still under the rule-1 line
         # ADR-0071: the dose decides THAT the floor applies; the floor value
         # itself is the same 22.36 °C the old inversion produced here, because
         # at a 20.3 °C surface the Ojanen critical line IS 80 %.
@@ -694,7 +693,7 @@ def test_bound_cooling_edge_turns_free_cooling_into_a_mold_guard() -> None:
         window_open=True,
         t_out_eff=14.0,
         rh_out=70.0,
-        surface_rh_mean_prev=60.0,
+        surface_rh_mean=60.0,
         mould_index=2.4,
         mould_engaged=True,
         mould_binds=True,
@@ -714,7 +713,7 @@ def test_bound_cooling_edge_turns_free_cooling_into_a_mold_guard() -> None:
         window_open=True,
         t_out_eff=14.0,
         rh_out=70.0,
-        surface_rh_mean_prev=72.0,
+        surface_rh_mean=72.0,
         mould_index=1.0,  # warm start, nothing earned yet
         mould_engaged=False,
         mould_binds=False,
@@ -740,7 +739,7 @@ def test_bound_cooling_edge_turns_free_cooling_into_a_mold_guard() -> None:
         # open, which is exactly the stand-down under test.
         t_out_eff=17.0,
         rh_out=90.0,
-        surface_rh_mean_prev=72.0,
+        surface_rh_mean=72.0,
         mould_index=1.0,
         mould_engaged=False,
         mould_binds=False,
@@ -775,7 +774,7 @@ def test_outdoor_humidity_is_absent_when_the_temperature_is_substituted() -> Non
         t_out_eff=14.0,  # the SUBSTITUTE (T_rm), not a reading
         t_out_measured=None,  # the thermometer is silent
         rh_out=70.0,  # ... while the hygrometer is not
-        surface_rh_mean_prev=72.0,
+        surface_rh_mean=72.0,
         mould_index=2.4,
         mould_engaged=True,
         mould_binds=True,
@@ -806,7 +805,7 @@ def test_guard5_reads_the_surfaces_own_limit_at_the_seam() -> None:
         window_open=False,
         t_out_eff=21.0,
         rh_out=40.0,
-        surface_rh_mean_prev=72.0,
+        surface_rh_mean=72.0,
         mould_index=1.0,
         mould_engaged=False,
         mould_binds=False,
@@ -840,7 +839,7 @@ def test_mold_guard_releases_on_a_wider_margin_than_it_enters() -> None:
         # cannot answer instead and the contrast is purely guard vs. no guard.
         "t_out_eff": 17.0,
         "rh_out": 90.0,
-        "surface_rh_mean_prev": 72.0,
+        "surface_rh_mean": 72.0,
         "mould_index": 1.0,
         "mould_engaged": False,
         "mould_binds": False,

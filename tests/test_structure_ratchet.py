@@ -180,8 +180,12 @@ _RATCHET: tuple[_Entry, ...] = (
         # removed. The three additions ate the whole slack without a re-freeze,
         # so this row was sitting exactly on its band edge; taken now.
         # 1168/814 -> 1180/819.
-        baseline_total=1180,
-        baseline_code=819,
+        # v0.196.6 #16 +8/+7 (feature growth): the surface-RH mean is advanced
+        # here at full precision on real time, from validated inputs only,
+        # instead of being read back rounded from the band, plus an older
+        # unrecorded +10/+8 drift. 1180/819 -> 1198/834 (1200 cap).
+        baseline_total=1198,
+        baseline_code=834,
         headroom=50,
         note=(
             "1200/900 total/code - plan DoD cap, effective from O.5. "
@@ -652,7 +656,9 @@ _RATCHET: tuple[_Entry, ...] = (
         # — overdue, the row had been sitting on its band edge since N7 — plus
         # these four lines, all comments. Measured LAST, after every other
         # edit stood. 842/301 -> 854/301.
-        baseline_total=854,
+        # +15/0 for v0.196.5/v0.196.6: the tick_orchestrator and phase_prepare
+        # annotations plus these three lines, measured LAST. 854/301 -> 868/301.
+        baseline_total=868,
         baseline_code=301,
         headroom=50,
         # Self-reference, and it bit on the first run: this row's own eight

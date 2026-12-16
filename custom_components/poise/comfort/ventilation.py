@@ -48,6 +48,9 @@ DEFAULT_CO2_PPM: float = 1000.0  # UBA de-facto ventilation line (ADR-0049)
 # line) — a REACTIVITY compromise and calibration target, NOT normatively
 # derived from the Sedlbauer isopleths (design §12.2 warning).
 DEFAULT_SURFACE_TAU_MIN: float = 48.0 * 60.0
+# #16: a pause between two evaluations longer than this is an unobserved gap
+# (HA stalled, ticks missed) and is skipped, not integrated.
+DEFAULT_SURFACE_MAX_GAP_MIN: float = 5.0
 # Free-cooling advice (rule 3t, v0.188.0): open when outside is at least
 # DT_ON cooler than the room, keep the episode until the edge shrinks below
 # DT_OFF (asymmetric anti-chatter, same pattern as the moisture deltas).
@@ -111,6 +114,32 @@ def ewma_step(prev: float | None, x: float, dt_min: float, tau_min: float) -> fl
         return prev
     a = 1.0 - math.exp(-dt_min / tau_min)
     return prev + a * (x - prev)
+
+
+def advance_surface_mean(
+    prev: float | None,
+    surface_pct: float | None,
+    *,
+    anchor_s: float | None,
+    now_s: float,
+    tau_min: float = DEFAULT_SURFACE_TAU_MIN,
+    max_gap_min: float = DEFAULT_SURFACE_MAX_GAP_MIN,
+) -> tuple[float | None, float | None]:
+    """One surface-RH mean step on real elapsed time -> ``(mean, anchor_s)``.
+
+    #16: the mean is kept at full precision — only its publication is rounded;
+    feeding the rounded value back froze it inside a ~14 pp dead band. A missing
+    sample holds the mean and drops the anchor; the first sample after a gap, a
+    restart or a pause longer than ``max_gap_min`` only re-anchors, so
+    unobserved time is never integrated. Several evaluations at one instant add
+    nothing (dt = 0), so event-driven refreshes do not speed the mean up.
+    """
+    if surface_pct is None:
+        return prev, None
+    dt_min = 0.0 if anchor_s is None else (now_s - anchor_s) / 60.0
+    if dt_min > max_gap_min:
+        dt_min = 0.0
+    return ewma_step(prev, surface_pct, dt_min, tau_min), now_s
 
 
 def ventilation_advise(
