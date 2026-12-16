@@ -932,8 +932,9 @@ class PreparePhase:
 
         Composition lives in ``diagnostics/shadows.py``; the actuator-attribute
         reads are hoisted into the (side-effect-free) argument construction of
-        this guarded position. Nothing here writes runtime state, so a failure
-        costs exactly the published diagnostic keys — never the dry nudge.
+        this guarded position. It writes the clo latch, the surface-RH mean (#16,
+        before the composition) and the advice latch; a failure costs exactly
+        the published diagnostic keys — never the dry nudge.
         """
         act_state = wt.act_state
         try:
@@ -947,14 +948,17 @@ class PreparePhase:
                 dt_util.now().date().isoformat(),
                 self._forecast.forecast,
             )
-            # #16: the surface-RH mean is advanced HERE, at full precision and
-            # on real elapsed time; the band below only publishes it (rounded).
+            # #16: advanced HERE at full precision on real time (the band only
+            # publishes it, rounded). Only a real room reading and an RH within
+            # 0-100 % feed it; anything else holds the mean.
             hum = self._runtime.humidity
+            rh = ing.rh if ing.reading.sensor_ok else None
+            rh = rh if rh is not None and 0.0 <= rh <= 100.0 else None
             hum.surface_rh_mean, hum.surface_rh_mono = advance_surface_mean(
                 hum.surface_rh_mean,
                 None
-                if ing.rh is None
-                else 100.0 * surface_relative_humidity(ing.room, ing.rh, ing.t_out_eff),
+                if rh is None
+                else 100.0 * surface_relative_humidity(ing.room, rh, ing.t_out_eff),
                 anchor_s=hum.surface_rh_mono,
                 now_s=ing.now,
             )

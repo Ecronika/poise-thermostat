@@ -180,12 +180,12 @@ _RATCHET: tuple[_Entry, ...] = (
         # removed. The three additions ate the whole slack without a re-freeze,
         # so this row was sitting exactly on its band edge; taken now.
         # 1168/814 -> 1180/819.
-        # v0.196.6 #16 +6/+6 (feature growth): the surface-RH mean is advanced
-        # here at full precision on real time instead of being read back
-        # rounded from the band. Re-frozen at the measured value, which also
-        # takes an older unrecorded +10/+8 drift. 1180/819 -> 1196/833.
-        baseline_total=1196,
-        baseline_code=833,
+        # v0.196.6 #16 +10/+8 (feature growth): the surface-RH mean is advanced
+        # here at full precision on real time, from validated inputs only,
+        # instead of being read back rounded from the band, plus an older
+        # unrecorded +10/+8 drift. 1180/819 -> 1200/835 (at the 1200 cap).
+        baseline_total=1200,
+        baseline_code=835,
         headroom=50,
         note=(
             "1200/900 total/code - plan DoD cap, effective from O.5. "

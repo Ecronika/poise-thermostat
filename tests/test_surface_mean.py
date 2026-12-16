@@ -62,11 +62,10 @@ def test_missing_sample_holds_the_mean_and_drops_the_anchor() -> None:
     assert advance_surface_mean(80.0, None, anchor_s=120.0, now_s=180.0) == (80.0, None)
 
 
-def test_long_pause_is_skipped_not_integrated() -> None:
-    assert advance_surface_mean(80.0, 60.0, anchor_s=0.0, now_s=301.0 * 60) == (
-        80.0,
-        301.0 * 60,
-    )
-    mean, _ = advance_surface_mean(80.0, 60.0, anchor_s=0.0, now_s=300.0)
-    assert mean is not None
-    assert mean < 80.0  # exactly the gap limit still integrates
+@pytest.mark.parametrize(
+    ("pause_s", "integrated"), [(299.0, True), (300.0, True), (301.0, False)]
+)
+def test_long_pause_is_skipped_not_integrated(pause_s: float, integrated: bool) -> None:
+    mean, anchor = advance_surface_mean(80.0, 60.0, anchor_s=0.0, now_s=pause_s)
+    assert anchor == pause_s
+    assert (mean != 80.0) is integrated

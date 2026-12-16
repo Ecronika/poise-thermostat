@@ -113,3 +113,40 @@ async def test_room_sensor_outage_is_not_integrated(hass: HomeAssistant) -> None
     await coord.async_refresh()
     assert hum.surface_rh_mean == before  # first sample after it only re-anchors
     assert hum.surface_rh_mono == clock.monotonic()
+
+
+async def test_invalid_humidity_holds_the_mean(hass: HomeAssistant) -> None:
+    """A physically impossible RH reading is not a sample (#16 review)."""
+    coord = await _setup(hass)
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    hum = coord.runtime.humidity
+    await coord.async_refresh()
+    before = hum.surface_rh_mean
+
+    hass.states.async_set("sensor.rh", "130", {"device_class": "humidity"})
+    clock.advance(60.0)
+    await coord.async_refresh()
+    assert hum.surface_rh_mean == before
+    assert hum.surface_rh_mono is None
+
+
+@pytest.mark.parametrize("stored", [73.67879441171442, 80.0])
+async def test_mean_survives_a_reload_at_full_precision(
+    hass: HomeAssistant, stored: float
+) -> None:
+    """Save -> decode -> ``ZoneRuntime.restore()`` -> first tick, with a
+    full-precision value and with an old two-decimal one."""
+    coord = await _setup(hass)
+    hum = coord.runtime.humidity
+    hum.surface_rh_mean = stored
+    hum.surface_rh_mono = None  # the shutdown tick only re-anchors
+    coord.runtime.dirty = True
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    restored = entry.runtime_data
+    assert restored is not coord
+    assert restored.runtime.humidity.surface_rh_mean == stored  # setup tick: re-anchor
+    assert restored.runtime.humidity.surface_rh_mono is not None
