@@ -62,6 +62,7 @@ from ..comfort import dual_setpoint, humidity
 from ..comfort.dual_setpoint import ComfortDecision
 from ..comfort.en16798 import heating_band
 from ..comfort.humidity import HumidityDecision
+from ..comfort.mold import surface_relative_humidity
 from ..comfort.operative import operative_temperature
 from ..comfort.pmv import resolve_room_profile
 from ..comfort.presence import (
@@ -73,7 +74,7 @@ from ..comfort.presence import (
 from ..comfort.readiness import presence_control_ready, room_present
 from ..comfort.schedule import ScheduleState
 from ..comfort.thermal_shock import adaptive_cool_setpoint, rate_limit
-from ..comfort.ventilation import advice_transition
+from ..comfort.ventilation import advance_surface_mean, advice_transition
 from ..const import (
     DEVICE_MAX_C,
     EVENT_VENT_ADVICE,
@@ -946,6 +947,17 @@ class PreparePhase:
                 dt_util.now().date().isoformat(),
                 self._forecast.forecast,
             )
+            # #16: the surface-RH mean is advanced HERE, at full precision and
+            # on real elapsed time; the band below only publishes it (rounded).
+            hum = self._runtime.humidity
+            hum.surface_rh_mean, hum.surface_rh_mono = advance_surface_mean(
+                hum.surface_rh_mean,
+                None
+                if ing.rh is None
+                else 100.0 * surface_relative_humidity(ing.room, ing.rh, ing.t_out_eff),
+                anchor_s=hum.surface_rh_mono,
+                now_s=ing.now,
+            )
             band = compose_climate_band(
                 heat_sp=decision.heat_sp,
                 cool_sp=decision.cool_sp,
@@ -972,18 +984,14 @@ class PreparePhase:
                 hvac_action=(
                     act_state.attributes.get("hvac_action") if act_state else None
                 ),
-                # ADR-0066 humidity axis (advice/monitor only). One tick minute
-                # per call feeds the surface-RH EWMA — against tau = 48 h the
-                # event-refresh error is negligible (Poise tick = 60 s,
-                # ADR-0020); a real elapsed anchor is the cost increment's job.
                 t_out_eff=ing.t_out_eff,
                 # ADR-0066 N4.1: two outdoor temperatures on purpose — the
                 # effective one for the thermal/mould chain (its substitute is
                 # conservative there), the measured one for the humidity pair.
                 t_out_measured=ing.t_out_measured,
                 rh_out=self._outdoor_rh(bindings),
-                surface_rh_mean_prev=self._runtime.humidity.surface_rh_mean,
-                surface_elapsed_min=1.0,
+                # Already advanced above; elapsed 0 makes the band publish it.
+                surface_rh_mean_prev=hum.surface_rh_mean,
                 co2=None,  # ADR-0049 §1 backend not built yet -> rule 4 inert
                 prev_vent_active=self._runtime.humidity.vent_active,
                 prev_vent_reason=self._runtime.humidity.vent_reason,
@@ -1000,15 +1008,13 @@ class PreparePhase:
                 mould_engaged=self._runtime.humidity.mould_engaged,
                 mould_binds=decision.lower_cause == "mould",
             )
-            # Fold the advice latch + persisted surface mean back (ADR-0066).
+            # Fold the advice latch back (ADR-0066). The surface mean is NOT
+            # read back from the band: that value is rounded for display (#16).
             self._runtime.humidity.vent_active = bool(
                 band.get("vent_advice_active", False)
             )
             # Rule 3t dT hysteresis anchor (transient, restart -> dt_on again).
             self._runtime.humidity.vent_reason = str(band.get("vent_reason") or "")
-            mean = band.get("surface_rh_mean")
-            if isinstance(mean, int | float):
-                self._runtime.humidity.surface_rh_mean = float(mean)
             return band
         except Exception:  # noqa: BLE001 - must never break the tick
             if not self._runtime.diagnostics.climate_shadow_warned:

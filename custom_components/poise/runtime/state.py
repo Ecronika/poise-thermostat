@@ -393,6 +393,10 @@ class HumidityRuntime:
     # survive a restart or every reboot forgets days of wall history.
     vent_active: bool = False
     surface_rh_mean: float | None = None
+    # #16: monotonic instant of the last sample folded into the mean.
+    # Transient: a restart, an outage or a gap re-anchors instead of
+    # integrating time nobody observed.
+    surface_rh_mono: float | None = None
     # ADR-0066 B.5: previous advice-ACTION token for the emission edge.
     # Deliberately TRANSIENT (not persisted): "" after a restart makes the
     # edge re-announce a still-open episode (the notification survives the
