@@ -179,3 +179,30 @@ async def test_impossible_humidity_is_no_reading(hass: HomeAssistant) -> None:
     assert attrs["abs_humidity_gm3"] is None
     issue_id = f"mould_protection_inactive_{entry.entry_id}"
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_substituted_room_temperature_books_no_dose(
+    hass: HomeAssistant,
+) -> None:
+    """#18 review: an implausible room reading (85 °C) is replaced by the last
+    good value; that substitute is no observation, so the dose holds."""
+    entry = await _setup(hass)
+    coord = entry.runtime_data
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    hum = coord.runtime.humidity
+    await coord.async_refresh()
+    hum.mould_mono = clock.monotonic()
+    before = (hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours)
+
+    for _ in range(3):
+        clock.advance(60.0)
+        hass.states.async_set("sensor.room_temp", "85", {"device_class": "temperature"})
+        await coord.async_refresh()
+        assert (hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours) == before
+        assert hum.mould_mono is None
+
+    clock.advance(60.0)
+    hass.states.async_set("sensor.room_temp", "21", {"device_class": "temperature"})
+    await coord.async_refresh()
+    assert hum.mould_dry_hours == before[2]  # the first real reading re-anchors
+    assert hum.mould_mono == clock.monotonic()

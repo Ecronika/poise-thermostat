@@ -878,3 +878,10 @@ def test_implausible_dose_falls_back_whole(index: Any, wet: Any, dry: Any) -> No
 def test_index_zero_is_a_valid_dose() -> None:
     raw = _v1(mould_index=0.0, mould_wet_hours=0.0, mould_dry_hours=30.0)
     assert codec.decode(raw, now_wall=NOW_WALL).diagnostics.mould_index == 0.0
+
+
+def test_carry_is_dropped_with_an_implausible_dose() -> None:
+    """A corrupt dose restores the full warm start, carry included."""
+    raw = _v1(mould_index=7.0, mould_wet_hours=12.0, mould_dry_hours=3.0)
+    raw["mould_engaged"] = True
+    assert codec.decode(raw, now_wall=NOW_WALL).diagnostics.mould_engaged is None

@@ -74,6 +74,10 @@ ACUTE_WET_HOURS: Final[float] = 48.0
 # to 47.99999999999856 h). The switching decision must not depend on the
 # evaluation interval, so the comparison allows this much (~3.6 µs).
 _WET_HOURS_EPS: Final[float] = 1e-9
+# #18: growth is integrated in 1 s Euler sub-steps. Its rate depends on the
+# index itself (k1 switches at 1.0, k2 throttles towards M_max), so one rate
+# for a whole 5 min step would make the dose depend on the evaluation interval.
+_GROWTH_SUBSTEP_H: Final[float] = 1.0 / 3600.0
 # Carried over from ADR-0062: the floor must not chase the singularity of a
 # near-saturated wall to absurd setpoints. Hitting it is reported (``capped``),
 # not silently swallowed.
@@ -255,7 +259,15 @@ def index_step(
     """
     rh_crit = critical_rh(t_surface, spec)
     if rh_surface >= rh_crit and _T_GROWTH_MIN < t_surface < _T_GROWTH_MAX:
-        delta = _growth_per_hour(index, t_surface, rh_surface, spec) * dt_h
+        n = max(1, round(dt_h / _GROWTH_SUBSTEP_H))
+        for _ in range(n):
+            index += _growth_per_hour(index, t_surface, rh_surface, spec) * dt_h / n
+        delta = 0.0
+    elif rh_surface >= rh_crit:
+        # Wet, but outside the growth window (frozen or > 50 °C surface): no
+        # dry time accrues, and the index declines at the first-phase rate as
+        # it always did — kept explicit, the phase split below needs dry time.
+        delta = DECLINE_LT_6H * spec.decline * dt_h
     else:
         # ``dry_hours`` already includes this step. #18: a step that crosses
         # the 6 h / 24 h phase boundary is split, each share at its own rate.

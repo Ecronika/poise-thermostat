@@ -644,13 +644,13 @@ def _decode_models(
             data.get("mould_wet_hours"),
             data.get("mould_dry_hours"),
         )
-        if dose is not None:
+        me = data.get("mould_engaged")
+        if dose is not None:  # the carry only travels with a plausible dose
             mi, mwh, mdh = dose
             diag["mould_index"], diag["mould_wet_hours"] = mi, mwh
             diag["mould_dry_hours"] = mdh
-        me = data.get("mould_engaged")
-        if isinstance(me, bool):
-            diag["mould_engaged"] = me
+            if isinstance(me, bool):
+                diag["mould_engaged"] = me
     except Exception as err:  # first structural throw stops the parse
         return LearningSection(**learn), DiagnosticsSection(**diag), err
     return LearningSection(**learn), DiagnosticsSection(**diag), None

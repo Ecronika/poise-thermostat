@@ -256,11 +256,14 @@ class PreparePhase:
         ADR-0071 §4.3: the dose model is pure, so the STATE cycle lives here
         -- read the persisted counters plus the hysteresis carry off
         ``runtime.humidity``, hand them over, fold the advanced values back.
-        #18: the step is the real time since the last evaluation WITH humidity;
-        the first sample, a restart or a gap > 5 min books nothing.
+        #18: the step is the real time since the last OBSERVED evaluation (real
+        room reading and humidity); the first sample, a restart, a substituted
+        temperature or a gap > 5 min books nothing.
         """
         hum = self._runtime.humidity
-        step_s = 0.0 if hum.mould_mono is None else ing.now - hum.mould_mono
+        observed = ing.rh is not None and ing.reading.sensor_ok
+        last = hum.mould_mono if observed else None
+        step_s = 0.0 if last is None else ing.now - last
         floors = self._runtime.stage_safety_floors(
             ing,
             entry_id=bindings.entry_id,
@@ -274,7 +277,7 @@ class PreparePhase:
         hum.mould_wet_hours = floors.mould_wet_hours
         hum.mould_dry_hours = floors.mould_dry_hours
         hum.mould_engaged = floors.mould_engaged  # carry, persisted (#17)
-        hum.mould_mono = None if ing.rh is None else ing.now
+        hum.mould_mono = ing.now if observed else None
         return floors
 
     def _stage_schedule_gate(

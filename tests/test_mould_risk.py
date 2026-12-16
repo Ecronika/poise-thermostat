@@ -489,3 +489,36 @@ def test_index_does_not_depend_on_the_evaluation_interval() -> None:
         return index
 
     assert run(60.0) == pytest.approx(run(300.0), abs=1e-3)
+
+
+@pytest.mark.parametrize("step_s", [15.0, 60.0, 300.0])
+def test_growth_across_index_one_does_not_depend_on_the_interval(
+    step_s: float,
+) -> None:
+    """#18 review: from 0.95 the k1 factor switches at 1.0 inside a step; with a
+    single rate per step 15 s gave 1.99888 (released) and 300 s 2.00834
+    (engaged). The 1 s sub-steps make all intervals agree, decision included."""
+    index, wet, dry, held = 0.95, 0.0, 0.0, False
+    for _ in range(round(95 * 60 / step_s)):
+        r = evaluate(
+            t_room=23.0,
+            rh_room=90.0,
+            t_out=-5.0,
+            index=index,
+            wet_hours=wet,
+            dry_hours=dry,
+            dt_h=step_s / 3600.0,
+            was_engaged=held,
+        )
+        index, wet, dry, held = r.index, r.wet_hours, r.dry_hours, r.hold
+    assert index == pytest.approx(1.997979423833894, abs=1e-9)
+    assert held is False
+
+
+def test_wet_surface_outside_the_growth_window_declines_at_the_first_rate() -> None:
+    """A wet surface outside the growth window (here > 50 °C) cannot grow and
+    accrues no dry time; it declines at the first-phase rate, as before #18."""
+    result = index_step(
+        3.0, t_surface=55.0, rh_surface=95.0, dt_h=1.0, dry_hours=0.0, spec=SENSITIVE
+    )
+    assert result - 3.0 == pytest.approx(DECLINE_LT_6H * SENSITIVE.decline)
