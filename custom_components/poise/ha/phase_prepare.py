@@ -79,7 +79,7 @@ from ..const import (
     DEVICE_MAX_C,
     EVENT_VENT_ADVICE,
     FROST_FLOOR_C,
-    TICK_INTERVAL_S,
+    MOULD_MAX_STEP_S,
     WINDOW_MOULD_SUPPRESS_S,
 )
 from ..control import optimal_start, tick_resolve, window_auto
@@ -254,12 +254,13 @@ class PreparePhase:
         ``estimation.psychrometrics`` at call time.
 
         ADR-0071 §4.3: the dose model is pure, so the STATE cycle lives here
-        -- read the persisted counters plus the previous engage verdict off
+        -- read the persisted counters plus the hysteresis carry off
         ``runtime.humidity``, hand them over, fold the advanced values back.
-        Same shape as the ``surface_rh_mean`` EWMA in ``_climate_shadows``
-        below: the runtime owns long-lived state, the pure stage the maths.
+        #18: the step is the real time since the last evaluation WITH humidity;
+        the first sample, a restart or a gap > 5 min books nothing.
         """
         hum = self._runtime.humidity
+        step_s = 0.0 if hum.mould_mono is None else ing.now - hum.mould_mono
         floors = self._runtime.stage_safety_floors(
             ing,
             entry_id=bindings.entry_id,
@@ -267,15 +268,13 @@ class PreparePhase:
             psychro_dewpoint_fn=psychrometrics.dewpoint,
             mould_state=(hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours),
             was_engaged=hum.mould_engaged,
-            # The dose integrates over TIME; an event-driven refresh books the
-            # same 60 s, which against a 48 h acute window is noise.
-            dt_h=TICK_INTERVAL_S / 3600.0,
+            dt_h=step_s / 3600.0 if step_s <= MOULD_MAX_STEP_S else 0.0,
         )
         hum.mould_index = floors.mould_index
         hum.mould_wet_hours = floors.mould_wet_hours
         hum.mould_dry_hours = floors.mould_dry_hours
-        # Transient (NOT persisted): the hysteresis carry for the next tick.
-        hum.mould_engaged = floors.mould_engaged
+        hum.mould_engaged = floors.mould_engaged  # carry, persisted (#17)
+        hum.mould_mono = None if ing.rh is None else ing.now
         return floors
 
     def _stage_schedule_gate(
@@ -952,12 +951,11 @@ class PreparePhase:
             # publishes it, rounded). Only a real room reading and an RH within
             # 0-100 % feed it; anything else holds the mean.
             hum = self._runtime.humidity
-            rh = ing.rh if ing.rh is not None and 0.0 <= ing.rh <= 100.0 else None
             hum.surface_rh_mean, hum.surface_rh_mono = advance_surface_mean(
                 hum.surface_rh_mean,
                 None
-                if rh is None or not ing.reading.sensor_ok
-                else 100.0 * surface_relative_humidity(ing.room, rh, ing.t_out_eff),
+                if ing.rh is None or not ing.reading.sensor_ok
+                else 100.0 * surface_relative_humidity(ing.room, ing.rh, ing.t_out_eff),
                 anchor_s=hum.surface_rh_mono,
                 now_s=ing.now,
             )
@@ -968,7 +966,7 @@ class PreparePhase:
                 room_decide=op.room_decide,
                 t_rm_eff=ing.t_rm_eff,
                 t_mrt=ing.t_mrt,
-                rh=rh,  # #16: an impossible RH is no humidity data at all
+                rh=ing.rh,
                 eff_cool=wt.eff_cool,
                 mode=wt.mode,
                 window_open=obs.window_open,

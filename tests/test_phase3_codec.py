@@ -89,6 +89,7 @@ EXPECTED_PAYLOAD_KEYS = (
     "mould_index",
     "mould_wet_hours",
     "mould_dry_hours",
+    "mould_engaged",
     "window_bypass",
     "preset",
     "enabled",
@@ -260,7 +261,7 @@ def test_encode_key_snapshot_exact() -> None:
     assert list(payload) == list(EXPECTED_PAYLOAD_KEYS)
     assert list(codec.PAYLOAD_KEYS) == list(EXPECTED_PAYLOAD_KEYS)
     # +0066 +0067 +0060 +0068/0069, +P1.4 cal_baseline/cal_entity, +0071 mould
-    assert len(set(EXPECTED_PAYLOAD_KEYS)) == 47
+    assert len(set(EXPECTED_PAYLOAD_KEYS)) == 48
 
 
 def test_encode_values_match_save_payload_transforms() -> None:
@@ -827,3 +828,53 @@ def test_cal_ownership_valid_pair_decodes() -> None:
     ).user_state
     assert user.cal_baseline == 0.0  # 0.0 is a legitimate baseline (D3)
     assert user.cal_entity == "number.cal"
+
+
+# --- #17: the VTT dose is decoded whole and plausible, with its carry ---------
+
+
+def test_dose_and_carry_roundtrip() -> None:
+    raw = _v1(mould_index=1.8, mould_wet_hours=0.0, mould_dry_hours=2.5)
+    raw["mould_engaged"] = True
+    diag = codec.decode(raw, now_wall=NOW_WALL).diagnostics
+    assert (diag.mould_index, diag.mould_wet_hours, diag.mould_dry_hours) == (
+        1.8,
+        0.0,
+        2.5,
+    )
+    assert diag.mould_engaged is True
+
+
+def test_old_store_without_carry_restores_released() -> None:
+    raw = _v1(mould_index=1.8, mould_wet_hours=0.0, mould_dry_hours=1.0)
+    diag = codec.decode(raw, now_wall=NOW_WALL).diagnostics
+    assert diag.mould_index == 1.8
+    assert diag.mould_engaged is None  # caller keeps the default False
+
+
+@pytest.mark.parametrize(
+    ("index", "wet", "dry"),
+    [
+        (True, 0.0, 0.0),  # a bool is not a dose
+        (float("inf"), 0.0, 0.0),
+        (float("nan"), 0.0, 0.0),
+        (6.5, 0.0, 0.0),
+        (-0.1, 0.0, 0.0),
+        (1.5, -1.0, 0.0),
+        (1.5, 3.0, 2.0),  # wet AND dry at once
+        (1.5, "3", 0.0),
+    ],
+)
+def test_implausible_dose_falls_back_whole(index: Any, wet: Any, dry: Any) -> None:
+    raw = _v1(mould_index=index, mould_wet_hours=wet, mould_dry_hours=dry)
+    diag = codec.decode(raw, now_wall=NOW_WALL).diagnostics
+    assert (diag.mould_index, diag.mould_wet_hours, diag.mould_dry_hours) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_index_zero_is_a_valid_dose() -> None:
+    raw = _v1(mould_index=0.0, mould_wet_hours=0.0, mould_dry_hours=30.0)
+    assert codec.decode(raw, now_wall=NOW_WALL).diagnostics.mould_index == 0.0

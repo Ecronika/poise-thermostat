@@ -370,10 +370,8 @@ class HumidityRuntime:
     hysteresis latches must survive a restart between their thresholds, the
     ~48 h surface-RH mean is days of wall history a reboot would otherwise
     discard, and the VTT mould dose (index + its wet/dry counters, ADR-0071)
-    is a multi-day accumulation that a restart must not silently reset.
-    ``mould_engaged`` is the one deliberate exception: it carries only the
-    PREVIOUS tick's engage verdict for the engage/release hysteresis and is
-    NOT persisted (see its own field comment below).
+    is a multi-day accumulation that a restart must not silently reset, plus
+    its engage/release hysteresis carry ``mould_engaged`` (#17).
     """
 
     PERSISTED_FIELDS: ClassVar[frozenset[str]] = frozenset(
@@ -384,6 +382,7 @@ class HumidityRuntime:
             "mould_index",
             "mould_wet_hours",
             "mould_dry_hours",
+            "mould_engaged",
         }
     )
 
@@ -422,13 +421,15 @@ class HumidityRuntime:
     mould_index: float = 1.0
     mould_wet_hours: float = 0.0
     mould_dry_hours: float = 0.0
-    # Transient hysteresis carry (NOT in PERSISTED_FIELDS): the engage
-    # verdict of the PREVIOUS tick, fed back into ``evaluate(was_engaged=...)``
-    # so an already-engaged floor holds down to INDEX_RELEASE instead of
-    # flapping. Deliberately not persisted — a restart safely re-derives it
-    # within one tick from the (persisted) index/wet_hours state; unlike
-    # ``mould_index`` it carries no multi-day history of its own.
+    # Hysteresis carry: the engage verdict of the PREVIOUS tick, fed back into
+    # ``evaluate(was_engaged=...)`` so an engaged floor holds down to
+    # INDEX_RELEASE instead of flapping. Persisted since #17: between 1.5 and
+    # 2.0 the index alone cannot tell whether the floor was engaged, and a
+    # humidity outage keeps the carry instead of releasing it.
     mould_engaged: bool = False
+    # #18: monotonic instant of the last dose step WITH humidity. Transient:
+    # a restart, an outage or a gap re-anchors instead of booking time.
+    mould_mono: float | None = None
 
 
 @dataclass(slots=True)

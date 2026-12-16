@@ -1149,6 +1149,7 @@ class PoiseCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # type: ignore[m
                 mould_index=self._zone_runtime.humidity.mould_index,  # ADR-0071
                 mould_wet_hours=self._zone_runtime.humidity.mould_wet_hours,
                 mould_dry_hours=self._zone_runtime.humidity.mould_dry_hours,
+                mould_engaged=self._zone_runtime.humidity.mould_engaged,
                 enabled=self._zone_runtime.user.enabled,
                 preset=self._zone_runtime.user.preset,
                 climate_mode=self._zone_runtime.user.climate_mode,
