@@ -287,8 +287,8 @@
       "description": "Der Raumtemperatur-Sensor `{entity}` hat sich lange nicht verändert und steckt möglicherweise fest (leere Batterie, hängende Integration). Poise hat das Lernen für diesen Raum pausiert; die Regelung läuft mit dem letzten Wert weiter. Der Hinweis verschwindet, sobald der Sensor wieder aktualisiert."
     },
     "window_sensor_unavailable": {
-      "title": "Poise: Fenstersensor nicht verfügbar",
-      "description": "Der/die konfigurierte(n) Fenstersensor(en) `{entity}` sind nicht verfügbar, daher kann Poise für diesen Raum keinen echten Auf/Zu-Zustand lesen. Poise weicht auf die slope-basierte Auto-Erkennung aus (heizt wie ohne Sensor), bis er zurückkehrt. Prüfe Sensor bzw. Gerät — der Hinweis verschwindet danach automatisch."
+      "title": "Poise: Fensterkontakt nicht verfügbar",
+      "description": "Folgende Fensterkontakte sind seit mindestens zwei Minuten nicht verfügbar: `{entity}`. Poise berücksichtigt weiterhin die verfügbaren Fensterkontakte und erkennt offene Fenster ergänzend am Temperaturverlauf, sofern die Raumtemperatur verfügbar ist. Prüfe die betroffenen Geräte und ihre Verbindung. Der Hinweis verschwindet automatisch, sobald die Störung behoben ist."
     },
     "device_schedule": {
       "title": "Poise: Eigener Zeitplan des Thermostats aktiv",

@@ -15,7 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 import attr
-from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -26,6 +26,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.poise.clock import ManualClock
 from custom_components.poise.const import (
     CONF_ACTUATOR,
     CONF_BOILER_COUNT_THRESHOLD,
@@ -45,6 +46,8 @@ from custom_components.poise.const import (
     CONF_TEMP_SENSOR,
     DOMAIN,
     ENTRY_TYPE_SYSTEM,
+    UNAVAILABLE_REPORT_AFTER_S,
+    UNAVAILABLE_SAFE_AFTER_S,
 )
 from custom_components.poise.estimation.tau_trust import TauTrust
 
@@ -219,11 +222,14 @@ async def test_sensor_loss_and_recovery_log_once_each(
     )
     entry = await _setup(hass, _base())
     coord = entry.runtime_data
+    coord.runtime.clock = clock = ManualClock(1000.0)
     logger = "custom_components.poise.coordinator"
 
     with caplog.at_level(logging.INFO, logger=logger):
-        # sensor disappears; refresh twice — only ONE loss warning despite two ticks
+        # sensor disappears past the report delay; two more ticks, ONE warning
         hass.states.async_set("sensor.room_temp", "unavailable")
+        await coord.async_refresh()
+        clock.advance(UNAVAILABLE_REPORT_AFTER_S)
         await coord.async_refresh()
         await coord.async_refresh()
         await hass.async_block_till_done()
@@ -550,25 +556,80 @@ _TRV = {
 }
 
 
-async def test_startup_sensor_loss_is_quiet_until_ha_runs(
+async def test_short_sensor_loss_stays_quiet(hass: HomeAssistant, caplog) -> None:
+    """#9: a sensor that returns within the report delay (HA restart, radio
+    blip) neither warns nor raises a repair; a loss that lasts it does both."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hass.states.async_set("sensor.room_temp", "20.0", {"device_class": "temperature"})
+    hass.states.async_set("climate.trv", "heat", _TRV)
+    logger = "custom_components.poise.coordinator"
+    with caplog.at_level(logging.INFO, logger=logger):
+        entry = await _setup(hass, _base())
+        coord = entry.runtime_data
+        coord.runtime.clock = clock = ManualClock(1000.0)
+        issue_id = f"sensor_unavailable_{entry.entry_id}"
+        issues = ir.async_get(hass)
+
+        hass.states.async_set("sensor.room_temp", "unavailable")
+        await coord.async_refresh()
+        clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+        await coord.async_refresh()
+        assert issues.async_get_issue(DOMAIN, issue_id) is None
+        hass.states.async_set(
+            "sensor.room_temp", "20.0", {"device_class": "temperature"}
+        )
+        await coord.async_refresh()
+        assert not [r for r in caplog.records if r.name == logger]  # no "is back"
+
+        hass.states.async_set("sensor.room_temp", "unavailable")
+        await coord.async_refresh()
+        clock.advance(UNAVAILABLE_REPORT_AFTER_S)
+        await coord.async_refresh()
+        warns = [r for r in caplog.records if r.name == logger]
+        assert len(warns) == 1 and "unavailable" in warns[0].getMessage()
+        assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_sensor_lost_at_setup_waits_for_the_delay(
     hass: HomeAssistant, caplog
 ) -> None:
-    """#9.3: an unloaded sensor during HA startup does not warn; a loss that
-    outlasts the startup still warns once HA runs."""
+    """#9: a sensor already unavailable when the zone sets up (the restart
+    case) stays quiet until the report delay; the safe state still engages
+    exactly at its own timeout, counted from the same first tick."""
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_hvac_mode")
     hass.states.async_set("sensor.room_temp", "unavailable")
     hass.states.async_set("climate.trv", "heat", _TRV)
-    hass.set_state(CoreState.starting)
     logger = "custom_components.poise.coordinator"
     with caplog.at_level(logging.WARNING, logger=logger):
         entry = await _setup(hass, _base())
-        await entry.runtime_data.async_refresh()
+        coord = entry.runtime_data
+        issue_id = f"sensor_unavailable_{entry.entry_id}"
+        issues = ir.async_get(hass)
         assert not [r for r in caplog.records if r.name == logger]
-        hass.set_state(CoreState.running)
-        await entry.runtime_data.async_refresh()
-        warns = [r for r in caplog.records if r.name == logger]
-        assert len(warns) == 1 and "unavailable" in warns[0].getMessage()
+        assert issues.async_get_issue(DOMAIN, issue_id) is None
+
+        # continue on a manual clock from the anchor the setup tick took
+        # (an exact float base: a real one may miss 120.0 by one ulp)
+        assert coord.runtime.safety.unavailable_since is not None
+        coord.runtime.clock = clock = ManualClock(1000.0)
+        coord.runtime.safety.unavailable_since = clock.monotonic()
+        clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+        await coord.async_refresh()
+        assert not [r for r in caplog.records if r.name == logger]
+        assert issues.async_get_issue(DOMAIN, issue_id) is None
+        clock.advance(1)
+        await coord.async_refresh()
+        assert len([r for r in caplog.records if r.name == logger]) == 1
+        assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+        clock.advance(UNAVAILABLE_SAFE_AFTER_S - UNAVAILABLE_REPORT_AFTER_S - 1)
+        await coord.async_refresh()
+        assert not coord.data.get("unavailable_safe")
+        clock.advance(1)
+        await coord.async_refresh()
+        assert coord.data.get("unavailable_safe") is True
 
 
 def _plant_entity(ent_reg: er.EntityRegistry, entity_id: str, **changes: Any) -> None:

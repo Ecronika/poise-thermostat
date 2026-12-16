@@ -104,7 +104,11 @@ from ..runtime.tick_result import (
     ScheduleGateResult,
     TickStageError,
 )
-from ..safety.sensor_watchdog import sensor_at_heat_source, should_learn
+from ..safety.sensor_watchdog import (
+    sensor_at_heat_source,
+    should_learn,
+    window_contact_health,
+)
 
 if TYPE_CHECKING:
     import logging
@@ -585,14 +589,7 @@ def _stage_observe_guarded(
     # dropout).
     sensor_window_open = any(bool(c.is_on) for c in inputs.windows)
     _window_sensor_unavailable = any(not c.available for c in inputs.windows)
-    pending.append(
-        HealthUpdate(
-            issue_id=f"window_sensor_unavailable_{entry_id}",
-            active=_window_sensor_unavailable,
-            translation_key="window_sensor_unavailable",
-            placeholders={"entity": ", ".join(windows)},
-        )
-    )
+    pending.append(window_contact_health(rt.window, inputs.windows, now, entry_id))
     # A healthy, configured sensor is authoritative (ADR-0041 §2 exclusivity)
     # and ``observe_window_auto`` below will not step the slope detector again
     # while it stays healthy -- so ``step_window_auto``'s own anti-stick

@@ -23,6 +23,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.poise.clock import ManualClock
 from custom_components.poise.const import (
     CONF_ACTUATOR,
     CONF_CATEGORY,
@@ -37,6 +38,7 @@ from custom_components.poise.const import (
     CONF_TEMP_SENSOR,
     CONF_WINDOW_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 from custom_components.poise.control.window_auto import WindowAutoState
 
@@ -119,15 +121,22 @@ async def test_unavailable_sensor_raises_issue_and_falls_back_to_slope(
     coord: Any = entry.runtime_data
     issue_id = f"window_sensor_unavailable_{entry.entry_id}"
 
+    coord.runtime.clock = clock = ManualClock(1000.0)
+
     # sensor drops off the network.
     hass.states.async_set("binary_sensor.window", "unavailable", {})
     await coord.async_refresh()
     await hass.async_block_till_done()
 
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     # the slope/auto detector is now the only signal available and must be
-    # live (F4b), not permanently skipped just because a sensor is configured.
+    # live (F4b) at once, not permanently skipped just because a sensor is
+    # configured -- only the repair waits for the report delay (#9).
     assert coord.runtime.window.wa_prev_mono is not None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S)
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     # a dead sensor never reports "on" -> effective_window_open falls through
     # entirely to the (freshly-seeded, not-yet-triggered) auto signal, so the
     # zone is not incorrectly force-closed nor force-opened by the dropout
@@ -175,3 +184,79 @@ async def test_recovered_sensor_clears_a_latched_auto_open(
     )
     assert coord.runtime.window.window_auto.open is False
     assert coord.data["window_auto_detected"] is False
+
+
+async def test_window_outage_clock_runs_while_room_sensor_is_down(
+    hass: HomeAssistant,
+) -> None:
+    """#9 review R02: the room-sensor short-circuit skips the observe stage,
+    yet a window contact's outage clock must reset and restart there too --
+    otherwise a contact back for minutes carries its old clock into a new
+    dropout and the repair fires 10 s after it."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    _states(hass, room=18.0, sp=20.0, window_state="off")
+    entry = await _setup(hass)
+    coord: Any = entry.runtime_data
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    issue_id = f"window_sensor_unavailable_{entry.entry_id}"
+    issues = ir.async_get(hass)
+
+    async def tick_at(t: float, *, room: str, window: str) -> None:
+        clock.advance(1000.0 + t - clock.monotonic())
+        hass.states.async_set("sensor.room_temp", room, {"device_class": "temperature"})
+        attrs = {} if window == "unavailable" else {"device_class": "window"}
+        hass.states.async_set("binary_sensor.window", window, attrs)
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+
+    await tick_at(0, room="18.0", window="unavailable")
+    await tick_at(30, room="unavailable", window="off")  # contact back: reset
+    await tick_at(170, room="unavailable", window="unavailable")  # new dropout
+    await tick_at(180, room="18.0", window="unavailable")
+    assert issues.async_get_issue(DOMAIN, issue_id) is None  # down for 10 s
+    await tick_at(290, room="18.0", window="unavailable")
+    issue = issues.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None  # 120 s since the dropout during the room outage
+    assert issue.translation_placeholders == {"entity": "binary_sensor.window"}
+
+
+async def test_window_repair_follows_which_contacts_are_down(
+    hass: HomeAssistant,
+) -> None:
+    """#9 review R03: with several contacts the repair names the failed ones
+    and is updated in place when another one joins."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    _states(hass, room=18.0, sp=20.0, window_state="off")
+    hass.states.async_set("binary_sensor.door", "off", {"device_class": "door"})
+    data = {
+        **ROOM_DATA,
+        CONF_WINDOW_SENSOR: ["binary_sensor.window", "binary_sensor.door"],
+    }
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="climate.trv", data=data)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord: Any = entry.runtime_data
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    issue_id = f"window_sensor_unavailable_{entry.entry_id}"
+
+    async def named_after(seconds: float, **states: str) -> dict[str, str] | None:
+        # advance FIRST: a state change can trigger a listener refresh at once
+        clock.advance(seconds)
+        for name, state in states.items():
+            attrs = {} if state == "unavailable" else {"device_class": "window"}
+            hass.states.async_set(f"binary_sensor.{name}", state, attrs)
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        return None if issue is None else issue.translation_placeholders
+
+    assert await named_after(0, door="unavailable") is None
+    assert await named_after(60, window="unavailable") is None
+    assert await named_after(60) == {"entity": "binary_sensor.door"}
+    assert await named_after(60) == {
+        "entity": "binary_sensor.window, binary_sensor.door"
+    }
+    assert await named_after(0, door="off") == {"entity": "binary_sensor.window"}

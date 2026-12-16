@@ -58,6 +58,7 @@ from custom_components.poise.const import (
     CONF_TEMP_SENSOR,
     CONF_WINDOW_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 
 ROOM_DATA: dict[str, Any] = {
@@ -143,6 +144,12 @@ async def _failed_tick(hass: HomeAssistant, coord: Any) -> None:
     assert coord.last_update_success is False
 
 
+def _past_report_delay(coord: Any) -> None:
+    clock = coord.runtime.clock
+    since = clock.monotonic() - UNAVAILABLE_REPORT_AFTER_S
+    coord.runtime.window.contact_unavailable_since = {WINDOW: since}
+
+
 async def test_window_issue_set_early_survives_midtick_exception(
     hass: HomeAssistant,
 ) -> None:
@@ -154,6 +161,7 @@ async def test_window_issue_set_early_survives_midtick_exception(
     assert _issue_get(hass, issue_id) is None  # healthy setup: no issue
 
     hass.states.async_set(WINDOW, "unavailable", {})
+    _past_report_delay(coord)  # the repair waits UNAVAILABLE_REPORT_AFTER_S (#9)
     with patch(
         "custom_components.poise.comfort.dual_setpoint.decide",
         side_effect=RuntimeError("injected mid-tick failure"),
@@ -176,6 +184,7 @@ async def test_window_issue_cleared_early_stays_cleared_despite_midtick_exceptio
 
     # erst das Issue etablieren (fehlschlagender Tick genuegt dafuer — s. o.)
     hass.states.async_set(WINDOW, "unavailable", {})
+    _past_report_delay(coord)  # the repair waits UNAVAILABLE_REPORT_AFTER_S (#9)
     with patch(
         "custom_components.poise.comfort.dual_setpoint.decide",
         side_effect=RuntimeError("injected mid-tick failure"),

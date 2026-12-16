@@ -539,7 +539,7 @@
     },
     "window_sensor_unavailable": {
       "title": "Poise: window sensor unavailable",
-      "description": "The configured window sensor(s) `{entity}` are unavailable, so Poise cannot read a real open/closed state for this room. Poise falls back to slope-based auto-detection (heating as if no sensor were configured) until it returns. Check the sensor or device; this issue clears automatically."
+      "description": "These window sensors have been unavailable for at least two minutes: `{entity}`. Poise still uses the window sensors that are available and additionally detects open windows from the room temperature trend, as long as the room temperature is available. Check the affected devices and their connection; this issue clears automatically once they are back."
     },
     "mould_protection_inactive": {
       "title": "Poise: mould protection inactive",
