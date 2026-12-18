@@ -176,3 +176,92 @@ async def test_p3_18b_humidity_dropout_disables_mould_protection(
     await coord.async_refresh()
     await hass.async_block_till_done()
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+_RH = {"device_class": "humidity", "unit_of_measurement": "%"}
+_TEMP = {"device_class": "temperature", "unit_of_measurement": "°C"}
+
+
+async def _rh_zone(hass: HomeAssistant, rh: str = "60") -> tuple[Any, Any]:
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hass.states.async_set("sensor.room_temp", "21.0", _TEMP)
+    hass.states.async_set("sensor.room_rh", rh, _RH if rh == "60" else {})
+    _actuator(hass, sp=21.0, room=21.0)
+    entry = await _setup(
+        hass, data=_room_data(**{CONF_HUMIDITY_SENSOR: "sensor.room_rh"})
+    )
+    return entry, entry.runtime_data
+
+
+def _mould_issue(hass: HomeAssistant, entry: Any) -> bool:
+    issue_id = f"mould_protection_inactive_{entry.entry_id}"
+    return ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def _set(hass: HomeAssistant, coord: Any, *, temp: str, rh: str) -> None:
+    """Both readings, then one tick (the clock is advanced BEFORE, since a
+    temperature change may itself trigger a refresh)."""
+    up = "unavailable"
+    hass.states.async_set("sensor.room_temp", temp, _TEMP if temp != up else {})
+    hass.states.async_set("sensor.room_rh", rh, _RH if rh != up else {})
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_humidity_missing_at_setup_waits_the_report_delay(
+    hass: HomeAssistant,
+) -> None:
+    """Review of #22 (P3): the restart case itself — a humidity sensor not yet
+    up when the zone starts raises nothing until the delay has passed."""
+    entry, coord = await _rh_zone(hass, rh="unavailable")
+    since = coord.runtime.humidity.rh_unavailable_since
+    assert since is not None
+    assert not _mould_issue(hass, entry)
+    coord.runtime.clock = clock = ManualClock(since)
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+    await _set(hass, coord, temp="21.0", rh="unavailable")
+    assert not _mould_issue(hass, entry)
+    clock.advance(2)  # real-monotonic base: keep clear of float rounding
+    await _set(hass, coord, temp="21.0", rh="unavailable")
+    assert _mould_issue(hass, entry)
+
+
+async def test_humidity_clock_runs_through_a_room_sensor_outage(
+    hass: HomeAssistant,
+) -> None:
+    """Review of #22 (P2, scenario B): a humidity reading that returns while
+    the room temperature is out restarts the clock, so a later short dropout
+    raises nothing."""
+    entry, coord = await _rh_zone(hass)
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    await _set(hass, coord, temp="21.0", rh="unavailable")  # t = 0
+    clock.advance(60.0)
+    await _set(hass, coord, temp="unavailable", rh="60")  # back, temp out
+    assert coord.runtime.humidity.rh_unavailable_since is None
+    clock.advance(90.0)
+    await _set(hass, coord, temp="unavailable", rh="unavailable")  # t = 150
+    clock.advance(30.0)
+    await _set(hass, coord, temp="21.0", rh="unavailable")  # t = 180
+    assert not _mould_issue(hass, entry)  # out for 30 s, not 180 s
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S - 30.0)
+    await _set(hass, coord, temp="21.0", rh="unavailable")
+    assert _mould_issue(hass, entry)
+
+
+async def test_humidity_repair_follows_the_sensor_during_a_room_outage(
+    hass: HomeAssistant,
+) -> None:
+    """Review of #22 (P2, scenarios A and C): with both sensors out the
+    humidity repair still appears after the delay, and it clears as soon as
+    the humidity returns, without waiting for the room temperature."""
+    entry, coord = await _rh_zone(hass)
+    coord.runtime.clock = clock = ManualClock(1000.0)
+    await _set(hass, coord, temp="unavailable", rh="unavailable")
+    assert not _mould_issue(hass, entry)
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S)
+    await _set(hass, coord, temp="unavailable", rh="unavailable")
+    assert _mould_issue(hass, entry)
+    clock.advance(60.0)
+    await _set(hass, coord, temp="unavailable", rh="60")
+    assert not _mould_issue(hass, entry)

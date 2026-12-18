@@ -21,7 +21,7 @@ from ..runtime.tick_result import HealthUpdate
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ..runtime.state import WindowRuntime
+    from ..runtime.state import HumidityRuntime, WindowRuntime
     from ..runtime.tick_inputs import BinarySensorSnapshot
 
 
@@ -241,4 +241,29 @@ def window_contact_health(
         active=bool(failed),
         translation_key="window_sensor_unavailable",
         placeholders={"entity": ", ".join(failed)},
+    )
+
+
+def humidity_sensor_health(
+    humidity: HumidityRuntime,
+    rh: float | None,
+    now: float,
+    entry_id: str,
+    entity: str | None,
+) -> HealthUpdate:
+    """Outage clock of the configured humidity sensor: ``mould_protection_inactive``
+    once no valid reading (0..100 %) arrived for the report delay. Also run
+    while the room temperature is out, so a reading that returns or drops in
+    the meantime restarts the clock. Only the repair waits; the dose freezes
+    on the first missing reading."""
+    if entity is None or (rh is not None and 0.0 <= rh <= 100.0):
+        humidity.rh_unavailable_since = None
+    elif humidity.rh_unavailable_since is None:
+        humidity.rh_unavailable_since = now
+    since = humidity.rh_unavailable_since
+    return HealthUpdate(
+        issue_id=f"mould_protection_inactive_{entry_id}",
+        active=since is not None and now - since >= UNAVAILABLE_REPORT_AFTER_S,
+        translation_key="mould_protection_inactive",
+        placeholders={"entity": entity or ""},
     )

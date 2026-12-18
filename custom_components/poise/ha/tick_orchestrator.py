@@ -143,6 +143,7 @@ from ..runtime.tick_result import (
 )
 from ..runtime.zone_runtime import ZoneRuntime
 from ..safety.sensor_watchdog import (
+    humidity_sensor_health,
     unavailable_safe_engaged,
     window_contact_health,
 )
@@ -554,13 +555,20 @@ class TickOrchestrator:
             )
         )
         if air is None:
-            # The observe stage is skipped: keep the window contacts' outage
-            # clocks running on this path too (#9).
+            # The observe and floors stages are skipped: keep the window
+            # contacts' and the humidity sensor's outage clocks running (#9).
             contacts, rt_win = self._reader.read_windows(), self._runtime.window
             health = window_contact_health(
                 rt_win, contacts, now_mono, bindings.entry_id
             )
-            self._ports.emit_health((health,))
+            rh_health = humidity_sensor_health(
+                self._runtime.humidity,
+                self._reader.read(bindings.humidity),
+                now_mono,
+                bindings.entry_id,
+                bindings.humidity,
+            )
+            self._ports.emit_health((health, rh_health))
             # A fully unavailable room sensor is at least as untrustworthy as
             # an open window or a frozen reading, so it must drop the same
             # learning/window-auto anchors as the pause branch below --

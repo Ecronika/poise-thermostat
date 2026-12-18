@@ -77,7 +77,6 @@ from ..const import (
     DEVICE_MAX_C,
     FROST_FLOOR_C,
     MOULD_MAX_STEP_S,
-    UNAVAILABLE_REPORT_AFTER_S,
     WINDOW_MOULD_SUPPRESS_S,
 )
 from ..control import optimal_start, tick_resolve, window_auto
@@ -111,7 +110,7 @@ from ..runtime.tick_result import (
 from ..runtime.zone_runtime import ZoneRuntime
 from ..safety import sensor_watchdog
 from ..safety.heating_failure import actuator_cooling, actuator_running
-from ..safety.sensor_watchdog import frozen_safe_target
+from ..safety.sensor_watchdog import frozen_safe_target, humidity_sensor_health
 from .input_reader import InputReader
 from .tick_snapshot import TickConfigSnapshot, ZoneBindings
 from .vent_advice import announce_vent_advice, outdoor_rh
@@ -236,11 +235,9 @@ class PreparePhase:
         delay, so a restart or a radio blip raises no repair.
         """
         hum = self._runtime.humidity
-        if bindings.humidity is None or ing.rh is not None:
-            hum.rh_unavailable_since = None
-        elif hum.rh_unavailable_since is None:
-            hum.rh_unavailable_since = ing.now
-        since = hum.rh_unavailable_since
+        loss = humidity_sensor_health(
+            hum, ing.rh, ing.now, bindings.entry_id, bindings.humidity
+        )
         observed = ing.rh is not None and ing.reading.sensor_ok
         last = hum.mould_mono if observed else None
         step_s = 0.0 if last is None else ing.now - last
@@ -248,8 +245,7 @@ class PreparePhase:
             ing,
             entry_id=bindings.entry_id,
             humidity_entity=bindings.humidity,
-            report_loss=since is not None
-            and ing.now - since >= UNAVAILABLE_REPORT_AFTER_S,
+            report_loss=loss.active,
             psychro_dewpoint_fn=psychrometrics.dewpoint,
             mould_state=(hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours),
             was_engaged=hum.mould_engaged,
