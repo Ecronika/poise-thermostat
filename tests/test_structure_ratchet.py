@@ -184,8 +184,11 @@ _RATCHET: tuple[_Entry, ...] = (
         # here at full precision on real time, from validated inputs only,
         # instead of being read back rounded from the band, plus an older
         # unrecorded +10/+8 drift. 1180/819 -> 1198/834 (1200 cap).
-        baseline_total=1198,
-        baseline_code=834,
+        # v0.197.1 (#15 B): the ventilation-advice delivery and the outdoor-RH
+        # ladder moved VERBATIM to ``ha/vent_advice.py`` to make room under the
+        # cap. 1198/834 -> 1106/770.
+        baseline_total=1106,
+        baseline_code=770,
         headroom=50,
         note=(
             "1200/900 total/code - plan DoD cap, effective from O.5. "
