@@ -475,7 +475,14 @@ def ventilation_advise(
     # DELTA, and the delta is not what ended this episode. ``target_reached``
     # is the honest token — the cause is gone, event-driven, exactly what it
     # has always meant.
-    if window_open and prev_moisture_protect and not moisture_reason_valid:
+    # #15 B review: only a MEASURED end is a reached target — with the
+    # humidity pair missing or invalid the cause is unknown, not gone.
+    if (
+        window_open
+        and prev_moisture_protect
+        and have_moisture
+        and not moisture_reason_valid
+    ):
         return VentilationAdvice("close", "target_reached", "ok", _d)
     # Rule 3t — free-cooling (heat_out): capability-gated (window-only zones),
     # asymmetric dT hysteresis, muggy-outside veto. Not occupancy-gated.
@@ -602,6 +609,8 @@ def advice_transition(
     notify_opt_in: bool,
     prev_reason: str = "",
     reason: str = "",
+    prev_level: str = "",
+    level: str = "",
 ) -> AdviceEmission:
     """Edge-detect one tick's advice ACTION token against the previous tick.
 
@@ -614,15 +623,24 @@ def advice_transition(
     the human rails even though their action token is the same ``close`` the
     harmless all-clears use (``mold_guard``). For those — and only those — the
     edge is the pair, so ``target_reached -> mold_guard`` announces while
-    ``target_reached -> cooled_off`` stays silent. Called without the reason
-    arguments this function is bit-identical to the pre-N2 behaviour.
+    ``target_reached -> cooled_off`` stays silent.
+
+    #15 B: ``notify_create`` no longer requires an event. Inside a running
+    episode a change of reason or level (``open/mold_risk/warn`` ->
+    ``open/moisture_out`` or ``-> alert``) refreshes the notification while
+    the bus stays silent — automations keep the edge semantics above.
     """
     prev_key = (prev_action, prev_reason if prev_reason in NOTIFY_REASONS else "")
     key = (action, reason if reason in NOTIFY_REASONS else "")
-    if key == prev_key or (prev_action == "" and action == "idle"):
-        return AdviceEmission(False, False, False)
     episode = action == "open" or reason in NOTIFY_REASONS
     prev_episode = prev_action == "open" or prev_reason in NOTIFY_REASONS
+    if key == prev_key or (prev_action == "" and action == "idle"):
+        # #15 B: no edge for automations, but a running episode whose reason
+        # or level moved gets its notification refreshed (same id, new text).
+        moved = (reason, level) != (prev_reason, prev_level)
+        return AdviceEmission(
+            False, notify_opt_in and episode and prev_episode and moved, False
+        )
     return AdviceEmission(
         fire_event=True,
         notify_create=notify_opt_in and episode,

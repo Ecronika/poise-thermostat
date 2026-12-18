@@ -406,6 +406,9 @@ class HumidityRuntime:
     # (``mold_guard``), so the edge needs the pair. Transient for the same
     # reason as the action: after a restart the guard re-announces itself.
     vent_last_reason: str = ""
+    # #15 B: the LEVEL that went with them, so warn -> alert refreshes the
+    # notification. Transient like the pair.
+    vent_last_level: str = ""
     # Rule 3t (free-cooling, v0.188.0): previous advice REASON — the dT
     # hysteresis anchor ("heat_out" holds the episode at the lower exit
     # edge). Deliberately TRANSIENT: a restart mid-episode re-applies the

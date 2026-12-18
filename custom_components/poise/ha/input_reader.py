@@ -434,10 +434,17 @@ class InputReader:
 
     def attr_number(self, entity_id: str | None, key: str) -> float | None:
         """Finite-parsed numeric ATTRIBUTE of an entity (ADR-0066: the
-        weather entity's ``humidity`` feeds the outdoor-humidity ladder)."""
+        weather entity's ``humidity`` feeds the outdoor-humidity ladder).
+
+        #15 B: unlike ``parse_attr_number`` (which devices rely on reading
+        through ``unknown``), an ``unknown`` entity here has no current
+        reading — a stale weather attribute must not fake drying potential."""
         if not entity_id:
             return None
-        return parse_attr_number(self._hass.states.get(entity_id), key)
+        state = self._hass.states.get(entity_id)
+        if state is not None and state.state == "unknown":
+            return None
+        return parse_attr_number(state, key)
 
     def sensor_age(
         self, entity_id: str, *, now: datetime | None = None

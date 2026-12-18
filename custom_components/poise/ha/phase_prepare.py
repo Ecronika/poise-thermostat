@@ -42,18 +42,16 @@ test_phase0_fault_climate_domain.py`` proves that patch still bites.
 
 Error boundaries are narrow by design (ADR-0065) and each one stays inside the
 method that owned it: two independent boundaries in ``_stage_climate_band``
-(live humidity / shadow composition), one around the ventilation-advice
-emission, one around the cool-raise activation and one around the fan-first
-evaluation.
+(live humidity / shadow composition), one around the cool-raise activation
+and one around the fan-first evaluation. The ventilation-advice emission keeps
+its own boundary, moved with it to ``ha/vent_advice.py`` (#15).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -74,10 +72,9 @@ from ..comfort.presence import (
 from ..comfort.readiness import presence_control_ready, room_present
 from ..comfort.schedule import ScheduleState
 from ..comfort.thermal_shock import adaptive_cool_setpoint, rate_limit
-from ..comfort.ventilation import advance_surface_mean, advice_transition
+from ..comfort.ventilation import advance_surface_mean
 from ..const import (
     DEVICE_MAX_C,
-    EVENT_VENT_ADVICE,
     FROST_FLOOR_C,
     MOULD_MAX_STEP_S,
     WINDOW_MOULD_SUPPRESS_S,
@@ -116,6 +113,7 @@ from ..safety.heating_failure import actuator_cooling, actuator_running
 from ..safety.sensor_watchdog import frozen_safe_target
 from .input_reader import InputReader
 from .tick_snapshot import TickConfigSnapshot, ZoneBindings
+from .vent_advice import announce_vent_advice, outdoor_rh
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids the import cycle
     from .forecast_provider import ForecastProvider
@@ -125,32 +123,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids the import cycle
 # The published ``humidity_reason`` when the LIVE humidity segment failed
 # (ADR-0065): the failure is named instead of the key silently vanishing.
 _HUM_FAILED_REASON = "humidity block failed"
-
-# ADR-0066 B.5: notification wording per reason token (English, concise —
-# persistent notifications have no i18n rail; the stable token itself travels
-# on the bus event for automations).
-_VENT_REASON_TEXT = {
-    "mold_risk": "sustained surface humidity, mould risk",
-    "moisture_out": "outside air is drier, airing removes moisture",
-    # ADR-0066 N7/N8: the ungated sibling — same action, the room carries more
-    # vapour than its own fabric tolerates, and it fires with nobody in it.
-    "moisture_protect": (
-        "the room is above the humidity its own surfaces tolerate and the "
-        "outside air is drier"
-    ),
-    "co2": "CO₂ is elevated",
-    "heat_out": "outside is cooler, airing cools the room",
-    # ADR-0066 N2: the only CLOSE reason on the notification rail. N9 rewrote
-    # the sentence: it named an enforced floor, which stopped being a
-    # precondition in N3, against a limit N7.1 has since moved onto room air.
-    "mold_guard": (
-        "the room is above its mould-safe humidity and the surfaces need a "
-        "warmer edge — further airing would cool the fabric"
-    ),
-}
-# The lead-in belongs to the ADVICE, not to the reason: mold_guard is the one
-# episode that asks for the opposite action (ADR-0066 N2).
-_VENT_NOTIFY_LEAD = {"mold_guard": "Close the window (mould protection)"}
 
 
 class PreparePhase:
@@ -762,83 +734,18 @@ class PreparePhase:
         climate_diag = self._climate_shadows(
             ing, obs, sp, lvl, op, decision, wt, live, bindings, config
         )
-        self._announce_vent_advice(climate_diag, bindings, config)
+        announce_vent_advice(
+            self._hass,
+            self._runtime.humidity,
+            climate_diag,
+            bindings,
+            config,
+            self._log,
+        )
         return ClimateBandResult(
             climate_diag=climate_diag,
             hum_action=live.decision.action,
         )
-
-    def _announce_vent_advice(
-        self,
-        diag: Mapping[str, Any],
-        bindings: ZoneBindings,
-        config: TickConfigSnapshot,
-    ) -> None:
-        """ADR-0066 B.5 emission rail: bus event on every advice-ACTION change
-        plus the opt-in self-clearing notification for "open" episodes.
-
-        The decision is pure (``advice_transition``); this method only tracks
-        the previous token and DELIVERS. Its own boundary: a delivery failure
-        must never break the tick and never poisons the shadow boundary above.
-        """
-        action = str(diag.get("vent_action") or "")
-        if not action:
-            return  # composition failed or produced no advice — nothing moved
-        reason = str(diag.get("vent_reason") or "")
-        prev = self._runtime.humidity.vent_last_action
-        prev_reason = self._runtime.humidity.vent_last_reason
-        self._runtime.humidity.vent_last_action = action
-        self._runtime.humidity.vent_last_reason = reason
-        try:
-            em = advice_transition(
-                prev,
-                action,
-                notify_opt_in=config.vent_notify,
-                prev_reason=prev_reason,
-                reason=reason,
-            )
-            if not em.fire_event:
-                return
-            payload: dict[str, Any] = {
-                "zone": bindings.zone_name,
-                "entry_id": bindings.entry_id,
-                "action": action,
-                "reason": reason,
-                "delta_gm3": diag.get("vent_delta_gm3"),
-            }
-            self._hass.bus.async_fire(EVENT_VENT_ADVICE, payload)
-            notification_id = f"poise_vent_{bindings.entry_id}"
-            if em.notify_create:
-                reason_txt = _VENT_REASON_TEXT.get(reason, reason)
-                lead = _VENT_NOTIFY_LEAD.get(reason, "Airing recommended")
-                delta = payload["delta_gm3"]
-                delta_txt = (
-                    f" (inside {delta:+.1f} g/m³ vs outside)"
-                    if isinstance(delta, int | float)
-                    else ""
-                )
-                persistent_notification.async_create(
-                    self._hass,
-                    f"{lead} — {reason_txt}{delta_txt}.",
-                    title=f"Poise · {bindings.zone_name}",
-                    notification_id=notification_id,
-                )
-            elif em.notify_dismiss:
-                persistent_notification.async_dismiss(self._hass, notification_id)
-        except Exception:  # noqa: BLE001 - announcement must never break the tick
-            self._log.debug("Poise ventilation-advice emission failed", exc_info=True)
-
-    def _outdoor_rh(self, bindings: ZoneBindings) -> float | None:
-        """Outdoor-humidity ladder (ADR-0066 B.3). Stage 1: the dedicated
-        outdoor-RH sensor when configured; stage 2: the ``humidity`` attribute
-        of the ALREADY-configured weather entity — zero extra hardware or
-        config. Without any source the advice degrades silently to ``no_data``
-        (design §9). Both reads routed through the InputReader (phase-4 read
-        boundary) — the only module allowed to touch hass.states."""
-        dedicated = self._reader.read(bindings.outdoor_humidity)
-        if dedicated is not None:
-            return dedicated
-        return self._reader.attr_number(bindings.weather, "humidity")
 
     def _climate_humidity(
         self,
@@ -993,7 +900,7 @@ class PreparePhase:
                 # effective one for the thermal/mould chain (its substitute is
                 # conservative there), the measured one for the humidity pair.
                 t_out_measured=ing.t_out_measured,
-                rh_out=self._outdoor_rh(bindings),
+                rh_out=outdoor_rh(self._reader, bindings),
                 surface_rh_mean=hum.surface_rh_mean,
                 co2=None,  # ADR-0049 §1 backend not built yet -> rule 4 inert
                 prev_vent_active=self._runtime.humidity.vent_active,
