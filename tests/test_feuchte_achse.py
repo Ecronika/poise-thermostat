@@ -1206,8 +1206,16 @@ def test_event_semantics_are_unchanged_by_the_level() -> None:
 def test_a_lost_humidity_reading_is_no_reached_target() -> None:
     """#15 B review: an airing whose outside humidity drops out (sensor -10 %,
     no weather) has an UNKNOWN cause, not a gone one — no ``target_reached``."""
-    lost = _bath_0914(window_open=True, prev_moisture_protect=True, w_out_gm3=None)
-    assert lost.reason != "target_reached"
+    lost = _bath_0914(
+        window_open=True,
+        prev_moisture_protect=True,
+        w_out_gm3=None,
+        surface_needs_warmer=False,
+    )
+    assert (lost.action, lost.reason) == ("idle", "no_data")
+    # with a surface still at risk the protective close wins over the lost data
+    guarded = _bath_0914(window_open=True, prev_moisture_protect=True, w_out_gm3=None)
+    assert (guarded.action, guarded.reason) == ("close", "mold_guard")
     # the measured end still closes
     done = _bath_0914(rh_pct=60.0, window_open=True, prev_moisture_protect=True)
     assert (done.action, done.reason) == ("close", "target_reached")
