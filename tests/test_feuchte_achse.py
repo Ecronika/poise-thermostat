@@ -1153,3 +1153,51 @@ def test_n9_fix_is_narrow_the_rule_itself_is_untouched() -> None:
     # ... and the floor takes that one away as well, on both contact states.
     assert _bedroom_0914(cool_edge_protected=True, window_open=False).action != "open"
     assert _bedroom_0914(cool_edge_protected=True, window_open=True).action != "open"
+
+
+# --- #15 B: notification refresh without a bus event -------------------------
+
+
+def _em(prev: tuple[str, str, str], now: tuple[str, str, str], *, opt_in: bool = True):
+    return advice_transition(
+        prev[0],
+        now[0],
+        notify_opt_in=opt_in,
+        prev_reason=prev[1],
+        reason=now[1],
+        prev_level=prev[2],
+        level=now[2],
+    )
+
+
+def test_reason_change_in_a_running_episode_refreshes_the_notification() -> None:
+    em = _em(("open", "mold_risk", "warn"), ("open", "moisture_out", "ok"))
+    assert em == AdviceEmission(False, True, False)  # text update, no event
+
+
+def test_level_change_refreshes_the_notification() -> None:
+    em = _em(("open", "mold_risk", "warn"), ("open", "mold_risk", "alert"))
+    assert em == AdviceEmission(False, True, False)
+
+
+def test_unchanged_advice_does_nothing() -> None:
+    em = _em(("open", "mold_risk", "warn"), ("open", "mold_risk", "warn"))
+    assert em == AdviceEmission(False, False, False)
+
+
+def test_refresh_respects_the_opt_out_and_needs_an_episode() -> None:
+    assert _em(
+        ("open", "mold_risk", "warn"), ("open", "co2", "warn"), opt_in=False
+    ) == (AdviceEmission(False, False, False))
+    # no episode on either side (idle -> idle, reasons differ): nothing
+    assert _em(("idle", "no_gain", "ok"), ("idle", "no_data", "ok")) == AdviceEmission(
+        False, False, False
+    )
+
+
+def test_event_semantics_are_unchanged_by_the_level() -> None:
+    """The bus event still fires exactly on the action/notify-reason edge."""
+    em = _em(("open", "moisture_out", "ok"), ("open", "moisture_protect", "warn"))
+    assert em.fire_event and em.notify_create
+    em = _em(("idle", "", "ok"), ("open", "mold_risk", "alert"))
+    assert em.fire_event and em.notify_create

@@ -1,0 +1,173 @@
+"""#15 package B glue: advice notification and outdoor-RH ladder."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_mock_service,
+)
+
+from custom_components.poise.const import (
+    CONF_ACTUATOR,
+    CONF_CATEGORY,
+    CONF_CLIMATE_MODE,
+    CONF_COMFORT_BASE,
+    CONF_HUMIDITY_SENSOR,
+    CONF_NAME,
+    CONF_OUTDOOR_HUMIDITY_SENSOR,
+    CONF_OUTDOOR_SENSOR,
+    CONF_TEMP_SENSOR,
+    CONF_WEATHER,
+    DOMAIN,
+    EVENT_VENT_ADVICE,
+)
+from custom_components.poise.ha import vent_advice
+from custom_components.poise.ha.vent_advice import (
+    announce_vent_advice,
+    outdoor_rh,
+    vent_notification,
+)
+from custom_components.poise.runtime.state import HumidityRuntime
+
+_BIND = SimpleNamespace(zone_name="Bad", entry_id="e1")
+_CFG = SimpleNamespace(vent_notify=True)
+
+
+def _diag(reason: str, level: str = "warn", action: str = "open") -> dict[str, Any]:
+    return {
+        "vent_action": action,
+        "vent_reason": reason,
+        "vent_level": level,
+        "vent_delta_gm3": 2.6,
+    }
+
+
+async def test_reason_and_level_changes_refresh_without_an_event(
+    hass: HomeAssistant,
+) -> None:
+    events = async_capture_events(hass, EVENT_VENT_ADVICE)
+    hum = HumidityRuntime()
+    log = SimpleNamespace(debug=lambda *a, **k: None)
+    with patch.object(vent_advice.persistent_notification, "async_create") as create:
+        for diag in (
+            _diag("mold_risk"),  # episode starts: event + notification
+            _diag("mold_risk"),  # unchanged: nothing
+            _diag("moisture_out", "ok"),  # reason changed: refresh only
+            _diag("moisture_out", "alert"),  # level changed: refresh only
+        ):
+            announce_vent_advice(hass, hum, diag, _BIND, _CFG, log)  # type: ignore[arg-type]
+        await hass.async_block_till_done()
+    assert len(events) == 1
+    assert create.call_count == 3
+    last = create.call_args
+    assert "moisture" in last.args[1] or "entfeuchtet" in last.args[1]
+    assert last.kwargs["title"].endswith(("urgent", "dringend"))
+    assert last.kwargs["notification_id"] == "poise_vent_e1"
+
+
+@pytest.mark.parametrize(
+    ("lang", "title", "message"),
+    [
+        (
+            "de",
+            "Poise · Bad · dringend",
+            "Lüften empfohlen — anhaltend hohe Oberflächenfeuchte, Schimmelrisiko"
+            " (innen +2,6 g/m³ gegenüber außen).",
+        ),
+        (
+            "en",
+            "Poise · Bad · urgent",
+            "Airing recommended — sustained surface humidity, mould risk"
+            " (inside +2.6 g/m³ vs outside).",
+        ),
+        (
+            "fr",  # no French wording: English
+            "Poise · Bad · urgent",
+            "Airing recommended — sustained surface humidity, mould risk"
+            " (inside +2.6 g/m³ vs outside).",
+        ),
+    ],
+)
+def test_notification_wording_follows_the_language(
+    lang: str, title: str, message: str
+) -> None:
+    assert vent_notification(lang, "Bad", "mold_risk", "alert", 2.6) == (title, message)
+
+
+def test_close_advice_and_warn_level_wording() -> None:
+    title, message = vent_notification("de-DE", "Bad", "mold_guard", "warn", None)
+    assert title == "Poise · Bad"
+    assert message.startswith("Fenster schließen (Schimmelschutz) — ")
+
+
+@pytest.mark.parametrize(
+    ("sensor", "weather", "used"),
+    [
+        (85.0, 75.0, 85.0),
+        (-10.0, 75.0, 75.0),
+        (130.0, 75.0, 75.0),
+        (None, 75.0, 75.0),  # unavailable
+        (85.0, None, 85.0),
+        (-10.0, 130.0, None),  # both invalid: no drying potential
+    ],
+)
+def test_outdoor_rh_ladder_skips_impossible_values(
+    sensor: float | None, weather: float | None, used: float | None
+) -> None:
+    reader = SimpleNamespace(read=lambda _e: sensor, attr_number=lambda _e, _k: weather)
+    bindings = SimpleNamespace(outdoor_humidity="sensor.out_rh", weather="weather.x")
+    assert outdoor_rh(reader, bindings) == used  # type: ignore[arg-type]
+
+
+async def test_impossible_outdoor_rh_gives_no_drying_potential(
+    hass: HomeAssistant,
+) -> None:
+    """End to end: -10 % outside and no usable weather humidity -> the band
+    publishes no outdoor absolute humidity (and so no moisture advice)."""
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    hass.states.async_set("sensor.room_temp", "21", {"device_class": "temperature"})
+    hass.states.async_set("sensor.rh", "65", {"device_class": "humidity"})
+    hass.states.async_set("sensor.outdoor", "5", {"device_class": "temperature"})
+    hass.states.async_set("sensor.outdoor_rh", "-10", {"device_class": "humidity"})
+    hass.states.async_set("weather.home", "cloudy", {"humidity": 130})
+    hass.states.async_set(
+        "climate.trv",
+        "heat",
+        {
+            "hvac_modes": ["heat", "off"],
+            "temperature": 20.0,
+            "current_temperature": 21.0,
+        },
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="climate.trv",
+        title="Room",
+        data={
+            CONF_NAME: "Room",
+            CONF_TEMP_SENSOR: "sensor.room_temp",
+            CONF_ACTUATOR: "climate.trv",
+            CONF_HUMIDITY_SENSOR: "sensor.rh",
+            CONF_OUTDOOR_SENSOR: "sensor.outdoor",
+            CONF_OUTDOOR_HUMIDITY_SENSOR: "sensor.outdoor_rh",
+            CONF_WEATHER: "weather.home",
+            CONF_CATEGORY: "II",
+            CONF_COMFORT_BASE: 21.0,
+            CONF_CLIMATE_MODE: "auto",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    attrs = hass.states.get("climate.room").attributes
+    assert attrs["abs_humidity_gm3"] is not None  # the room side is fine
+    assert attrs["abs_humidity_out_gm3"] is None
+    assert attrs["vent_reason"] not in ("moisture_out", "moisture_protect", "mold_risk")
