@@ -28,20 +28,19 @@ if TYPE_CHECKING:
 # travels on the bus event for automations.
 _TEXT: dict[str, dict[str, str]] = {
     "en": {
-        "mold_risk": "sustained surface humidity, mould risk",
-        "moisture_out": "outside air is drier, airing removes moisture",
-        # ADR-0066 N7/N8: the ungated sibling — same action, the room carries
-        # more vapour than its own fabric tolerates, and it fires with nobody in it.
+        "mold_risk": "Sustained humidity on cold surfaces raises the mould risk",
+        "moisture_out": "The outside air is drier, airing lowers the room humidity",
+        # ADR-0066 N7/N8: the ungated sibling — the room carries more vapour
+        # than its own fabric tolerates, and it fires with nobody in it.
         "moisture_protect": (
-            "the room is above the humidity its own surfaces tolerate and the "
-            "outside air is drier"
+            "The room humidity is too high for its cold surfaces, the outside "
+            "air is drier"
         ),
         "co2": "CO₂ is elevated",
-        "heat_out": "outside is cooler, airing cools the room",
+        "heat_out": "The outside air is cooler, airing can cool the room",
         # ADR-0066 N2: the only CLOSE reason on the notification rail.
         "mold_guard": (
-            "the room is above its mould-safe humidity and the surfaces need a "
-            "warmer edge — further airing would cool the fabric"
+            "Further airing would cool the surfaces too much and raise the mould risk"
         ),
         "_open": "Airing recommended",
         # The lead-in belongs to the ADVICE: mold_guard asks the opposite.
@@ -50,17 +49,22 @@ _TEXT: dict[str, dict[str, str]] = {
         "_alert": "urgent",
     },
     "de": {
-        "mold_risk": "anhaltend hohe Oberflächenfeuchte, Schimmelrisiko",
-        "moisture_out": "die Außenluft ist trockener, Lüften entfeuchtet",
-        "moisture_protect": (
-            "die Raumluft ist feuchter, als die eigenen Oberflächen vertragen, "
-            "und die Außenluft ist trockener"
+        "mold_risk": (
+            "Anhaltend hohe Feuchtigkeit an kalten Oberflächen erhöht das "
+            "Schimmelrisiko"
         ),
-        "co2": "CO₂ ist erhöht",
-        "heat_out": "draußen ist es kühler, Lüften kühlt den Raum",
+        "moisture_out": (
+            "Die Außenluft ist trockener, Lüften senkt die Raumfeuchtigkeit"
+        ),
+        "moisture_protect": (
+            "Die Raumfeuchtigkeit ist für die kalten Oberflächen zu hoch, die "
+            "Außenluft ist trockener"
+        ),
+        "co2": "Der CO₂-Gehalt ist erhöht",
+        "heat_out": "Die Außenluft ist kühler, Lüften kann den Raum abkühlen",
         "mold_guard": (
-            "die Raumluft liegt über ihrer schimmelsicheren Feuchte und die "
-            "Oberflächen brauchen es wärmer — weiteres Lüften kühlt sie aus"
+            "Weiteres Lüften würde die Oberflächen zu stark abkühlen und das "
+            "Schimmelrisiko erhöhen"
         ),
         "_open": "Lüften empfohlen",
         "_close": "Fenster schließen (Schimmelschutz)",
@@ -73,8 +77,9 @@ _TEXT: dict[str, dict[str, str]] = {
 def vent_notification(
     language: str, zone: str, reason: str, level: str, delta: object
 ) -> tuple[str, str]:
-    """``(title, message)`` of the advice notification. #15 B: the level is
-    visible (an ``alert`` marks the title), so a warn -> alert update says so."""
+    """``(title, message)`` of the advice notification. #15 B: the escalation
+    to ``alert`` is marked in the title, so a warn -> alert update says so;
+    ``ok``/``warn`` differ by their reason text, which every update rewrites."""
     lang = language.split("-")[0].lower()
     t = _TEXT.get(lang, _TEXT["en"])
     lead = t["_close"] if reason == "mold_guard" else t["_open"]
@@ -85,7 +90,7 @@ def vent_notification(
             delta=num.replace(".", ",") if lang == "de" else num
         )
     title = f"Poise · {zone}" + (f" · {t['_alert']}" if level == "alert" else "")
-    return title, f"{lead} — {t.get(reason, reason)}{delta_txt}."
+    return title, f"{lead}. {t.get(reason, reason)}{delta_txt}."
 
 
 def announce_vent_advice(
@@ -127,7 +132,13 @@ def announce_vent_advice(
             prev_level=prev_level,
             level=level,
         )
-        delta = diag.get("vent_delta_gm3")
+    except Exception:  # noqa: BLE001 - announcement must never break the tick
+        log.debug("Poise ventilation-advice emission failed", exc_info=True)
+        return
+    delta = diag.get("vent_delta_gm3")
+    # Two delivery boundaries: a failing bus event must not cost the
+    # notification, nor the other way round.
+    try:
         if em.fire_event:
             payload: dict[str, Any] = {
                 "zone": bindings.zone_name,
@@ -137,6 +148,9 @@ def announce_vent_advice(
                 "delta_gm3": delta,
             }
             hass.bus.async_fire(EVENT_VENT_ADVICE, payload)
+    except Exception:  # noqa: BLE001 - announcement must never break the tick
+        log.debug("Poise ventilation-advice event failed", exc_info=True)
+    try:
         notification_id = f"poise_vent_{bindings.entry_id}"
         if em.notify_create:
             title, message = vent_notification(
@@ -148,7 +162,7 @@ def announce_vent_advice(
         elif em.notify_dismiss:
             persistent_notification.async_dismiss(hass, notification_id)
     except Exception:  # noqa: BLE001 - announcement must never break the tick
-        log.debug("Poise ventilation-advice emission failed", exc_info=True)
+        log.debug("Poise ventilation-advice notification failed", exc_info=True)
 
 
 def outdoor_rh(reader: InputReader, bindings: ZoneBindings) -> float | None:
@@ -163,10 +177,11 @@ def outdoor_rh(reader: InputReader, bindings: ZoneBindings) -> float | None:
     stage is asked, and with none valid there is no drying potential at all,
     never a clamped value. Checked here, not in ``parse_attr_number``, which
     other devices rely on as it is."""
-    for value in (
-        reader.read(bindings.outdoor_humidity),
-        reader.attr_number(bindings.weather, "humidity"),
-    ):
-        if value is not None and 0.0 <= value <= 100.0:
-            return value
-    return None
+
+    def valid(value: float | None) -> float | None:
+        return value if value is not None and 0.0 <= value <= 100.0 else None
+
+    dedicated = valid(reader.read(bindings.outdoor_humidity))
+    if dedicated is not None:
+        return dedicated  # the weather fallback is only read when needed
+    return valid(reader.attr_number(bindings.weather, "humidity"))

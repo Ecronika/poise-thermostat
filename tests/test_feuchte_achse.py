@@ -1201,3 +1201,13 @@ def test_event_semantics_are_unchanged_by_the_level() -> None:
     assert em.fire_event and em.notify_create
     em = _em(("idle", "", "ok"), ("open", "mold_risk", "alert"))
     assert em.fire_event and em.notify_create
+
+
+def test_a_lost_humidity_reading_is_no_reached_target() -> None:
+    """#15 B review: an airing whose outside humidity drops out (sensor -10 %,
+    no weather) has an UNKNOWN cause, not a gone one — no ``target_reached``."""
+    lost = _bath_0914(window_open=True, prev_moisture_protect=True, w_out_gm3=None)
+    assert lost.reason != "target_reached"
+    # the measured end still closes
+    done = _bath_0914(rh_pct=60.0, window_open=True, prev_moisture_protect=True)
+    assert (done.action, done.reason) == ("close", "target_reached")

@@ -49,27 +49,38 @@ def _diag(reason: str, level: str = "warn", action: str = "open") -> dict[str, A
     }
 
 
-async def test_reason_and_level_changes_refresh_without_an_event(
+async def test_a_reachable_sequence_refreshes_and_dismisses(
     hass: HomeAssistant,
 ) -> None:
+    """moisture_out -> unchanged -> mold_risk/warn -> alert -> warn -> idle: the
+    bus sees only the episode edges, the notification every content change."""
     events = async_capture_events(hass, EVENT_VENT_ADVICE)
     hum = HumidityRuntime()
     log = SimpleNamespace(debug=lambda *a, **k: None)
-    with patch.object(vent_advice.persistent_notification, "async_create") as create:
+    with (
+        patch.object(vent_advice.persistent_notification, "async_create") as create,
+        patch.object(vent_advice.persistent_notification, "async_dismiss") as dismiss,
+    ):
         for diag in (
-            _diag("mold_risk"),  # episode starts: event + notification
-            _diag("mold_risk"),  # unchanged: nothing
-            _diag("moisture_out", "ok"),  # reason changed: refresh only
-            _diag("moisture_out", "alert"),  # level changed: refresh only
+            _diag("moisture_out", "ok"),  # episode starts: event + notification
+            _diag("moisture_out", "ok"),  # unchanged: nothing
+            _diag("mold_risk", "warn"),  # reason changed: refresh only
+            _diag("mold_risk", "alert"),  # escalation: refresh only
+            _diag("mold_risk", "warn"),  # de-escalation: refresh only
+            _diag("no_gain", "ok", action="idle"),  # episode ends: event + dismiss
         ):
             announce_vent_advice(hass, hum, diag, _BIND, _CFG, log)  # type: ignore[arg-type]
         await hass.async_block_till_done()
-    assert len(events) == 1
-    assert create.call_count == 3
-    last = create.call_args
-    assert "moisture" in last.args[1] or "entfeuchtet" in last.args[1]
-    assert last.kwargs["title"].endswith(("urgent", "dringend"))
-    assert last.kwargs["notification_id"] == "poise_vent_e1"
+    assert [e.data["action"] for e in events] == ["open", "idle"]
+    assert create.call_count == 4
+    titles = [c.kwargs["title"] for c in create.call_args_list]
+    assert titles == [
+        "Poise · Bad",
+        "Poise · Bad",
+        "Poise · Bad · urgent",
+        "Poise · Bad",
+    ]
+    dismiss.assert_called_once_with(hass, "poise_vent_e1")
 
 
 @pytest.mark.parametrize(
@@ -78,20 +89,20 @@ async def test_reason_and_level_changes_refresh_without_an_event(
         (
             "de",
             "Poise · Bad · dringend",
-            "Lüften empfohlen — anhaltend hohe Oberflächenfeuchte, Schimmelrisiko"
-            " (innen +2,6 g/m³ gegenüber außen).",
+            "Lüften empfohlen. Anhaltend hohe Feuchtigkeit an kalten Oberflächen"
+            " erhöht das Schimmelrisiko (innen +2,6 g/m³ gegenüber außen).",
         ),
         (
             "en",
             "Poise · Bad · urgent",
-            "Airing recommended — sustained surface humidity, mould risk"
-            " (inside +2.6 g/m³ vs outside).",
+            "Airing recommended. Sustained humidity on cold surfaces raises the"
+            " mould risk (inside +2.6 g/m³ vs outside).",
         ),
         (
             "fr",  # no French wording: English
             "Poise · Bad · urgent",
-            "Airing recommended — sustained surface humidity, mould risk"
-            " (inside +2.6 g/m³ vs outside).",
+            "Airing recommended. Sustained humidity on cold surfaces raises the"
+            " mould risk (inside +2.6 g/m³ vs outside).",
         ),
     ],
 )
@@ -104,7 +115,17 @@ def test_notification_wording_follows_the_language(
 def test_close_advice_and_warn_level_wording() -> None:
     title, message = vent_notification("de-DE", "Bad", "mold_guard", "warn", None)
     assert title == "Poise · Bad"
-    assert message.startswith("Fenster schließen (Schimmelschutz) — ")
+    assert message.startswith("Fenster schließen (Schimmelschutz). Weiteres Lüften")
+
+
+def test_weather_fallback_is_read_only_when_needed() -> None:
+    calls: list[str] = []
+    reader = SimpleNamespace(
+        read=lambda _e: 85.0, attr_number=lambda _e, _k: calls.append("w") or 75.0
+    )
+    bindings = SimpleNamespace(outdoor_humidity="sensor.out_rh", weather="weather.x")
+    assert outdoor_rh(reader, bindings) == 85.0  # type: ignore[arg-type]
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -126,18 +147,27 @@ def test_outdoor_rh_ladder_skips_impossible_values(
     assert outdoor_rh(reader, bindings) == used  # type: ignore[arg-type]
 
 
-async def test_impossible_outdoor_rh_gives_no_drying_potential(
-    hass: HomeAssistant,
+@pytest.mark.parametrize(
+    ("sensor", "weather_state", "weather_rh"),
+    [
+        ("-10", "cloudy", 130),  # both impossible
+        ("unavailable", "unknown", 75),  # unknown weather: stale attribute
+        ("-10", "unknown", 75),
+    ],
+)
+async def test_no_valid_outdoor_rh_gives_no_drying_potential(
+    hass: HomeAssistant, sensor: str, weather_state: str, weather_rh: int
 ) -> None:
-    """End to end: -10 % outside and no usable weather humidity -> the band
-    publishes no outdoor absolute humidity (and so no moisture advice)."""
+    """End to end: no valid outdoor humidity (impossible values, or a weather
+    entity that is ``unknown``) -> no outdoor absolute humidity, so no
+    moisture advice."""
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_hvac_mode")
     hass.states.async_set("sensor.room_temp", "21", {"device_class": "temperature"})
     hass.states.async_set("sensor.rh", "65", {"device_class": "humidity"})
     hass.states.async_set("sensor.outdoor", "5", {"device_class": "temperature"})
-    hass.states.async_set("sensor.outdoor_rh", "-10", {"device_class": "humidity"})
-    hass.states.async_set("weather.home", "cloudy", {"humidity": 130})
+    hass.states.async_set("sensor.outdoor_rh", sensor, {"device_class": "humidity"})
+    hass.states.async_set("weather.home", weather_state, {"humidity": weather_rh})
     hass.states.async_set(
         "climate.trv",
         "heat",

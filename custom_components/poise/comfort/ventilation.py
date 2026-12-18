@@ -475,7 +475,14 @@ def ventilation_advise(
     # DELTA, and the delta is not what ended this episode. ``target_reached``
     # is the honest token — the cause is gone, event-driven, exactly what it
     # has always meant.
-    if window_open and prev_moisture_protect and not moisture_reason_valid:
+    # #15 B review: only a MEASURED end is a reached target — with the
+    # humidity pair missing or invalid the cause is unknown, not gone.
+    if (
+        window_open
+        and prev_moisture_protect
+        and have_moisture
+        and not moisture_reason_valid
+    ):
         return VentilationAdvice("close", "target_reached", "ok", _d)
     # Rule 3t — free-cooling (heat_out): capability-gated (window-only zones),
     # asymmetric dT hysteresis, muggy-outside veto. Not occupancy-gated.
