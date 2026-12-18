@@ -77,6 +77,7 @@ from ..const import (
     DEVICE_MAX_C,
     FROST_FLOOR_C,
     MOULD_MAX_STEP_S,
+    UNAVAILABLE_REPORT_AFTER_S,
     WINDOW_MOULD_SUPPRESS_S,
 )
 from ..control import optimal_start, tick_resolve, window_auto
@@ -231,8 +232,15 @@ class PreparePhase:
         #18: the step is the real time since the last OBSERVED evaluation (real
         room reading and humidity); the first sample, a restart, a substituted
         temperature or a gap > 5 min books nothing.
+        A lost humidity reading is reported only after the shared report
+        delay, so a restart or a radio blip raises no repair.
         """
         hum = self._runtime.humidity
+        if bindings.humidity is None or ing.rh is not None:
+            hum.rh_unavailable_since = None
+        elif hum.rh_unavailable_since is None:
+            hum.rh_unavailable_since = ing.now
+        since = hum.rh_unavailable_since
         observed = ing.rh is not None and ing.reading.sensor_ok
         last = hum.mould_mono if observed else None
         step_s = 0.0 if last is None else ing.now - last
@@ -240,6 +248,8 @@ class PreparePhase:
             ing,
             entry_id=bindings.entry_id,
             humidity_entity=bindings.humidity,
+            report_loss=since is not None
+            and ing.now - since >= UNAVAILABLE_REPORT_AFTER_S,
             psychro_dewpoint_fn=psychrometrics.dewpoint,
             mould_state=(hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours),
             was_engaged=hum.mould_engaged,

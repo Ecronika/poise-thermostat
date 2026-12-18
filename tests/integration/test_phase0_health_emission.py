@@ -150,6 +150,13 @@ def _past_report_delay(coord: Any) -> None:
     coord.runtime.window.contact_unavailable_since = {WINDOW: since}
 
 
+def _humidity_past_report_delay(coord: Any) -> None:
+    clock = coord.runtime.clock
+    coord.runtime.humidity.rh_unavailable_since = (
+        clock.monotonic() - UNAVAILABLE_REPORT_AFTER_S
+    )
+
+
 async def test_window_issue_set_early_survives_midtick_exception(
     hass: HomeAssistant,
 ) -> None:
@@ -211,6 +218,7 @@ async def test_mould_issue_set_early_survives_midtick_exception(
     assert _issue_get(hass, issue_id) is None  # healthy setup: no issue
 
     hass.states.async_set(HUMIDITY, "unavailable", {})
+    _humidity_past_report_delay(coord)
     with patch(
         "custom_components.poise.control.tick_resolve.resolve_write_target",
         side_effect=RuntimeError("injected mid-tick failure"),
@@ -243,6 +251,7 @@ async def test_f12_counting_unchanged_under_partial_emission(
     mould_issue = f"mould_protection_inactive_{entry.entry_id}"
 
     hass.states.async_set(HUMIDITY, "unavailable", {})
+    _humidity_past_report_delay(coord)
     with patch(
         "custom_components.poise.comfort.dual_setpoint.decide",
         side_effect=RuntimeError("injected mid-tick failure"),

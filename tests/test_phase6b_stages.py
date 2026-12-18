@@ -407,6 +407,7 @@ def test_stage_safety_floors_advances_the_dose_without_engaging() -> None:
         ing,
         entry_id="e1",
         humidity_entity="sensor.rh",
+        report_loss=False,
         psychro_dewpoint_fn=psychro_dewpoint,
         mould_state=_FRESH_DOSE,
         was_engaged=False,
@@ -434,6 +435,7 @@ def test_stage_safety_floors_engages_on_a_matured_index() -> None:
         ing,
         entry_id="e1",
         humidity_entity="sensor.rh",
+        report_loss=False,
         psychro_dewpoint_fn=psychro_dewpoint,
         mould_state=(2.5, 0.0, 0.0),
         was_engaged=True,
@@ -458,6 +460,7 @@ def test_stage_safety_floors_flags_humidity_dropout() -> None:
         ing,
         entry_id="e1",
         humidity_entity="sensor.rh",
+        report_loss=True,
         psychro_dewpoint_fn=_spy_dewpoint,
         mould_state=(1.7, 3.0, 0.0),
         was_engaged=False,
@@ -593,6 +596,7 @@ def _solve_fixtures(rt: ZoneRuntime):
         ing,
         entry_id="e1",
         humidity_entity=None,
+        report_loss=False,
         psychro_dewpoint_fn=psychro_dewpoint,
         # ADR-0071: the dose travels THROUGH the stage. A fresh zone at the
         # warm start is the right fixture here — these tests are about the

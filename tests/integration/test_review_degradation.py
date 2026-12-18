@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.poise.clock import ManualClock
 from custom_components.poise.const import (
     CONF_ACTUATOR,
     CONF_CATEGORY,
@@ -30,6 +31,7 @@ from custom_components.poise.const import (
     CONF_SETBACK_DELTA,
     CONF_TEMP_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 
 
@@ -112,7 +114,9 @@ async def test_p3_18b_humidity_dropout_disables_mould_protection(
     hass: HomeAssistant,
 ) -> None:
     """P3-18(b): a configured humidity sensor dropping out (no RH -> no mould
-    floor) raises ``mould_protection_inactive``, which clears on recovery."""
+    floor) raises ``mould_protection_inactive`` once the outage lasts the report
+    delay — a restart or a radio blip raises nothing — and it clears on
+    recovery."""
     async_mock_service(hass, "climate", "set_temperature")
     async_mock_service(hass, "climate", "set_hvac_mode")
     hass.states.async_set(
@@ -130,17 +134,38 @@ async def test_p3_18b_humidity_dropout_disables_mould_protection(
         hass, data=_room_data(**{CONF_HUMIDITY_SENSOR: "sensor.room_rh"})
     )
     coord: Any = entry.runtime_data
+    coord.runtime.clock = clock = ManualClock(1000.0)
     issue_id = f"mould_protection_inactive_{entry.entry_id}"
 
-    await coord.async_refresh()
-    await hass.async_block_till_done()
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    async def _tick() -> bool:
+        await coord.async_refresh()
+        await hass.async_block_till_done()
+        return ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
 
-    # the humidity sensor drops off -> mould protection can't compute a floor.
+    assert not await _tick()
+
+    # a blip shorter than the delay (a restart) stays silent, then recovers.
+    hass.states.async_set("sensor.room_rh", "unknown", {})
+    assert not await _tick()
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+    assert not await _tick()
+    clock.advance(1)
+    hass.states.async_set(
+        "sensor.room_rh",
+        "60",
+        {"device_class": "humidity", "unit_of_measurement": "%"},
+    )
+    assert not await _tick()
+    assert coord.runtime.humidity.rh_unavailable_since is None
+
+    # the humidity sensor drops off -> mould protection can't compute a floor;
+    # the clock restarted with the recovery, so the delay counts afresh.
     hass.states.async_set("sensor.room_rh", "unavailable", {})
-    await coord.async_refresh()
-    await hass.async_block_till_done()
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+    assert not await _tick()
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S - 1)
+    assert not await _tick()
+    clock.advance(1)
+    assert await _tick()
 
     # recovery clears the issue.
     hass.states.async_set(

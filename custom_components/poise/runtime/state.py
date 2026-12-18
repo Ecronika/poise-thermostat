@@ -396,6 +396,10 @@ class HumidityRuntime:
     # Transient: a restart, an outage or a gap re-anchors instead of
     # integrating time nobody observed.
     surface_rh_mono: float | None = None
+    # Monotonic start of a configured humidity sensor's outage; the
+    # ``mould_protection_inactive`` repair waits UNAVAILABLE_REPORT_AFTER_S
+    # like the other sensor reports, so a restart raises nothing. Transient.
+    rh_unavailable_since: float | None = None
     # ADR-0066 B.5: previous advice-ACTION token for the emission edge.
     # Deliberately TRANSIENT (not persisted): "" after a restart makes the
     # edge re-announce a still-open episode (the notification survives the
