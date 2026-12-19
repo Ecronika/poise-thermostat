@@ -120,6 +120,12 @@ def _check(x: dict[str, Any]) -> None:
         assert ev.soft_veto == "too_dry"
     if legacy.action == "open":
         assert ev.open_reasons[0] == legacy.reason
+    # #15 C review: an END never stands beside its own still-valid reason,
+    # and no verdict is listed twice.
+    reasons = [v.reason for v in ev.verdicts]
+    assert not ("heat_out" in reasons and "cooled_off" in reasons), x
+    assert not ("moisture_protect" in reasons and "target_reached" in reasons), x
+    assert len(reasons) == len(set(reasons)), x
 
 
 def test_random_sweep_equals_the_legacy_table() -> None:
@@ -176,3 +182,63 @@ def test_nothing_valid_resolves_to_the_idle_cause() -> None:
     assert ev.hard_close is None and ev.soft_veto is None
     assert resolve_legacy(ev) == ev.idle
     assert (ev.idle.action, ev.idle.reason) == ("idle", "no_data")
+
+
+def _base(**over: Any) -> dict[str, Any]:
+    x: dict[str, Any] = {
+        "w_in_gm3": 13.8,
+        "w_out_gm3": 8.6,
+        "surface_rh_mean_pct": 69.38,
+        "mold_floor_binding": False,
+        "mold_capped": False,
+        "room_at_thermal_floor": False,
+        "co2_ppm": None,
+        "window_open": True,
+        "occupied": False,
+        "prev_advice_active": True,
+        "rh_pct": 69.5,
+        "rh_max_safe_pct": 63.3,
+        "room_c": 22.4,
+        "cool_edge_c": 25.0,
+    }
+    x.update(over)
+    return x
+
+
+def test_a_running_protection_is_not_also_reached() -> None:
+    """#15 C review, N7 bathroom: protection still valid, comfort reason off
+    (empty room) -> only ``moisture_protect``, no ``target_reached``."""
+    ev = evaluate_ventilation(**_base(prev_moisture_protect=True))
+    assert [(v.action, v.reason) for v in ev.verdicts] == [("open", "moisture_protect")]
+
+
+def test_running_free_cooling_is_not_also_cooled_off() -> None:
+    """#15 C review, summer night purge: 27 °C over a 25 °C edge, 19 °C out,
+    the episode still valid -> ``heat_out`` without ``cooled_off``."""
+    ev = evaluate_ventilation(
+        **_base(
+            w_in_gm3=10.0,
+            w_out_gm3=8.0,
+            surface_rh_mean_pct=65.0,
+            rh_pct=40.0,
+            room_c=27.0,
+            room_decide_c=27.0,
+            t_out_c=19.0,
+            prev_advice_active=True,
+            prev_heat_out=True,
+        )
+    )
+    assert [(v.action, v.reason) for v in ev.verdicts] == [("open", "heat_out")]
+
+
+def test_a_reached_target_is_listed_once() -> None:
+    """#15 C review: protection ended AND the gain is below the hold line —
+    both end rules hold, one ``target_reached`` is listed."""
+    ev = evaluate_ventilation(
+        **_base(
+            w_out_gm3=12.8,  # delta 1.0 < delta_off 1.5
+            rh_pct=60.0,  # under the 63.3 % ceiling: protection gone
+            prev_moisture_protect=True,
+        )
+    )
+    assert [(v.action, v.reason) for v in ev.verdicts] == [("close", "target_reached")]

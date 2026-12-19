@@ -515,12 +515,17 @@ def evaluate_ventilation(
     # has always meant.
     # #15 B review: only a MEASURED end is a reached target — with the
     # humidity pair missing or invalid the cause is unknown, not gone.
-    if (
+    # #15 C review: an END needs its own reason gone too — with every verdict
+    # collected, a still-valid protection must not also read as "reached"
+    # (the early return used to hide that).
+    protect_done = (
         window_open
         and prev_moisture_protect
         and have_moisture
+        and not protect_reason_valid
         and not moisture_reason_valid
-    ):
+    )
+    if protect_done:
         found.append(VentilationAdvice("close", "target_reached", "ok", _d))
     # Rule 3t — free-cooling (heat_out): capability-gated (window-only zones),
     # asymmetric dT hysteresis, muggy-outside veto. Not occupancy-gated.
@@ -566,7 +571,7 @@ def evaluate_ventilation(
         and critical_rh_pct is not None
         and surface_rh_mean_pct >= critical_rh_pct - cfg.mold_guard_margin_pp
     )
-    if (
+    heat_out_valid = (
         # N4: no outdoor humidity -> the muggy-air veto cannot be evaluated,
         # and free-cooling is a comfort decision: without the veto it stays
         # silent rather than guessing. ``delta is not None`` says exactly that
@@ -583,7 +588,8 @@ def evaluate_ventilation(
         and t_out_c
         <= room_c - (cfg.heat_out_dt_off_k if prev_heat_out else cfg.heat_out_dt_on_k)
         and delta >= -cfg.heat_out_humid_guard_gm3
-    ):
+    )
+    if heat_out_valid:
         found.append(VentilationAdvice("open", "heat_out", "ok", _d))
     # Rules 3/4 — comfort, occupancy-gated. Asymmetric hysteresis on delta.
     # The predicate itself is ``moisture_reason_valid``, computed above rule 1b
@@ -597,10 +603,16 @@ def evaluate_ventilation(
     # Rule 3t close — the free-cooling episode ends (edge gone, room in band,
     # or outside turned muggy) while the window is still open. AFTER rules
     # 3/4 on purpose: a still-valid moisture/CO2 reason keeps the window open.
-    if window_open and prev_heat_out:
+    if window_open and prev_heat_out and not heat_out_valid:
         found.append(VentilationAdvice("close", "cooled_off", "ok", _d))
-    # Rule 5b — close: the cause is gone (event-driven, not a timer).
-    if window_open and delta is not None and delta < cfg.delta_off_gm3:
+    # Rule 5b — close: the cause is gone (event-driven, not a timer). One
+    # ``target_reached`` per tick: the protection end above already says it.
+    if (
+        window_open
+        and delta is not None
+        and delta < cfg.delta_off_gm3
+        and not protect_done
+    ):
         found.append(VentilationAdvice("close", "target_reached", "ok", _d))
     # N4: ``no_data`` survives as the honest token for "the moisture axis had
     # nothing to say"; ``no_gain`` still means "it had, and the answer is no".
