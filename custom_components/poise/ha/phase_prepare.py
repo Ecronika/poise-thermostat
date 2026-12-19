@@ -909,7 +909,7 @@ class PreparePhase:
                 rh_out=outdoor_rh(self._reader, bindings),
                 surface_rh_mean=hum.surface_rh_mean,
                 co2=None,  # ADR-0049 §1 backend not built yet -> rule 4 inert
-                prev_vent_active=self._runtime.humidity.vent_active,
+                prev_vent_active=self._runtime.humidity.vent_comfort_latch,
                 prev_vent_reason=self._runtime.humidity.vent_reason,
                 t_forecast_day=diag_rt.clo_forecast_day,
                 room_profile=config.room_profile,
@@ -926,7 +926,7 @@ class PreparePhase:
             )
             # Fold the advice latch back (ADR-0066). The surface mean is NOT
             # read back from the band: that value is rounded for display (#16).
-            self._runtime.humidity.vent_active = bool(
+            self._runtime.humidity.vent_comfort_latch = bool(
                 band.get("vent_comfort_latch", False)
             )
             # Rule 3t dT hysteresis anchor (transient, restart -> dt_on again).

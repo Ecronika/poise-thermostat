@@ -400,16 +400,18 @@ def evaluate_ventilation(
     # Own hysteresis on the own reason: entry at ``delta_on``, hold at
     # ``delta_off`` — the same shape the comfort entry has since #15 D.
     protect_threshold = cfg.delta_off_gm3 if prev_moisture_protect else cfg.delta_on_gm3
-    protect_reason_valid = (
+    # The RISK, before the question whether airing may address it (#24 review:
+    # an enforced floor holding the cooling edge must not hide it).
+    protect_risk = (
         rh_pct is not None
         and rh_max_safe_pct is not None
         and rh_pct > rh_max_safe_pct
         and delta is not None
         and delta >= protect_threshold
-        # An ENFORCED floor means the fabric is already being paid for with
-        # heat; airing then works against the protection rather than for it.
-        and not cool_edge_protected
     )
+    # An ENFORCED floor means the fabric is already being paid for with
+    # heat; airing then works against the protection rather than for it.
+    protect_reason_valid = protect_risk and not cool_edge_protected
     # Both validity predicates already carry ``not cool_edge_protected`` (N9 for
     # the comfort entry, N7 for the protection one), so the stand-down needs it
     # only once — in them, where it belongs.
@@ -498,15 +500,17 @@ def evaluate_ventilation(
     # #15 D: a protection episode that lasts escalates to ``mold_risk`` — the
     # same condition, so the advice time does not grow, only its message and
     # urgency (alert once the floor costs heat or can no longer protect).
-    if protect_reason_valid and (
-        # same tolerance as the dose's own wet-hour edge (``acute_wet``): a
-        # sum of real-time steps lands a hair under an exact 6 h
-        mould_engaged or mould_wet_hours >= cfg.sustained_wet_h - 1e-9
-    ):
-        level = "alert" if (mold_floor_binding or mold_capped) else "warn"
-        found.append(VentilationAdvice("open", "mold_risk", level, _d))
-    elif protect_reason_valid:
-        found.append(VentilationAdvice("open", "moisture_protect", "warn", _d))
+    # same tolerance as the dose's own wet-hour edge (``acute_wet``): a sum of
+    # real-time steps lands a hair under an exact 6 h
+    if mould_engaged or mould_wet_hours >= cfg.sustained_wet_h - 1e-9:
+        urgent = mold_floor_binding or mold_capped
+        protection = VentilationAdvice(
+            "open", "mold_risk", "alert" if urgent else "warn", _d
+        )
+    else:
+        protection = VentilationAdvice("open", "moisture_protect", "warn", _d)
+    if protect_reason_valid:
+        found.append(protection)
     # Rule 2b-close (N7) — the episode this axis started must end explicitly.
     # Without it a protection airing that reaches its goal while the outside
     # air is still much drier falls through to ``no_gain`` and leaves the
@@ -605,6 +609,8 @@ def evaluate_ventilation(
     # at once (rule 5a), so with the window shut no opening reason is
     # prompted — the advice says "keep closed" and the reason stays visible.
     held = [v for v in found if v.action == "open"]
+    if protect_risk and not protect_reason_valid:
+        held.insert(0, protection)  # the risk the enforced floor keeps from airing
     if room_at_thermal_floor and not window_open and held:
         urgent = any(v.level == "alert" for v in held)  # a capped floor stays urgent
         found.append(

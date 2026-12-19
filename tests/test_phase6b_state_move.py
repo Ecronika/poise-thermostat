@@ -177,7 +177,7 @@ POST_RELOCATION_FIELDS: dict[tuple[str, str], str] = {
     # ADR-0066 humidity axis (v0.180.0): ventilation-advice latch + surface-RH
     # EWMA — born on the group, persisted via the codec snapshot built directly
     # from zone_runtime (no coordinator proxy ever existed).
-    ("humidity", "vent_active"): "ADR-0066 ventilation-advice hysteresis latch",
+    ("humidity", "vent_comfort_latch"): "ADR-0066 ventilation-advice hysteresis latch",
     ("humidity", "surface_rh_mean"): "ADR-0066 surface-RH EWMA (tau=48 h)",
     ("humidity", "vent_last_action"): "ADR-0066 B.5 emission edge (transient)",
     ("humidity", "vent_reason"): "ADR-0066 N1 rule-3t dT hysteresis anchor (transient)",

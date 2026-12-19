@@ -8,7 +8,8 @@ Package D is specified here as the old table plus exactly four changes:
    ``mold_risk`` (alert when the floor binds or is capped),
 3. at the thermal floor with the window shut an opening reason becomes
    ``discourage/thermal_floor``, naming the held-back reason and keeping
-   an ``alert``,
+   an ``alert`` — including the protection risk an enforced floor at the
+   cooling edge keeps from becoming an opening reason,
 4. an opening reason beats the END of the protection episode.
 
 (The moisture line moves to the zone's RH bound at the seam, and the comfort
@@ -132,6 +133,28 @@ def _legacy(x: dict[str, Any]) -> VentilationAdvice:
     return legacy_ventilation_advise(**old, cfg=_OLD_CFG)
 
 
+def _protect_risk(x: dict[str, Any]) -> bool:
+    rh, limit, w_in, w_out = (
+        x["rh_pct"],
+        x["rh_max_safe_pct"],
+        x["w_in_gm3"],
+        x["w_out_gm3"],
+    )
+    if rh is None or limit is None or w_in is None or w_out is None:
+        return False
+    hold = _CFG.delta_off_gm3 if x["prev_moisture_protect"] else _CFG.delta_on_gm3
+    return rh > limit and w_in - w_out >= hold
+
+
+def _protection(x: dict[str, Any], delta: float | None) -> VentilationAdvice:
+    if x["mould_engaged"] or x["mould_wet_hours"] >= _CFG.sustained_wet_h - 1e-9:
+        alert = x["mold_floor_binding"] or x["mold_capped"]
+        return VentilationAdvice(
+            "open", "mold_risk", "alert" if alert else "warn", delta
+        )
+    return VentilationAdvice("open", "moisture_protect", "warn", delta)
+
+
 def _expected(x: dict[str, Any]) -> VentilationAdvice:
     """Package D, written as the old table plus its four changes."""
     old = _legacy(x)
@@ -142,10 +165,14 @@ def _expected(x: dict[str, Any]) -> VentilationAdvice:
         old = VentilationAdvice(
             "open", "mold_risk", "alert" if alert else "warn", old.delta_gm3
         )
-    if old.action == "open" and x["room_at_thermal_floor"] and not x["window_open"]:
-        level = "alert" if old.level == "alert" else "warn"
+    held = [old] if old.action == "open" else []
+    if x["cool_edge_protected"] and _protect_risk(x):  # #24 review: risk stays
+        held.insert(0, _protection(x, old.delta_gm3))
+    floor_shut = x["room_at_thermal_floor"] and not x["window_open"]
+    if held and old.action != "discourage" and floor_shut:
+        level = "alert" if any(h.level == "alert" for h in held) else "warn"
         return VentilationAdvice(
-            "discourage", "thermal_floor", level, old.delta_gm3, blocked=old.reason
+            "discourage", "thermal_floor", level, old.delta_gm3, held[0].reason
         )
     if (old.action, old.reason) == ("close", "target_reached") and x[
         "prev_moisture_protect"
@@ -466,3 +493,31 @@ def test_six_wet_hours_from_minute_steps_escalate_on_time() -> None:
         idx, wet, dry = r.index, r.wet_hours, r.dry_hours
     assert wet != 6.0 and abs(wet - 6.0) < 1e-9
     assert _sequence({**_PROTECT, "mould_wet_hours": wet})[0][1] == "mold_risk"
+
+
+def test_a_comfort_reason_under_protection_keeps_its_own_latch() -> None:
+    """Review of #24: comfort valid while protection wins -> when protection
+    ends, comfort holds at its own line (it was valid, only outranked)."""
+    both = {**_PROTECT, "occupied": True}  # protection AND comfort (delta 4.0)
+    run = _sequence(both, _COMFORT_2)
+    assert [r[1] for r in run] == ["moisture_protect", "moisture_out"]
+
+
+def test_a_protected_cooling_edge_does_not_hide_the_risk() -> None:
+    """Review of #24, winter case: the enforced floor holds the cooling edge
+    (no opening reason by N7/N9), it is capped and the room sits on it ->
+    keep closed, the mould risk named and urgent."""
+    run = _sequence(
+        {
+            **_PROTECT,
+            "room_at_thermal_floor": True,
+            "cool_edge_protected": True,
+            "mould_engaged": True,
+            "mold_capped": True,
+        }
+    )
+    assert run == [("discourage", "thermal_floor", "alert", "mold_risk")]
+    ev = evaluate_ventilation(
+        **_base(window_open=False, cool_edge_protected=True, **_PROTECT)
+    )
+    assert ev.open_reasons == ()  # N7/N9 unchanged: still no opening reason

@@ -45,7 +45,7 @@ accumulators) is ONE sequential prefix parse in a fixed restore order —
 ``ekf`` -> ``trm`` -> ``seasonless`` -> ``window_auto`` -> ``multi_lifecycle``
 -> ``outcome_stats`` -> ``regulation_quality`` -> ``comfort_activation`` ->
 ``ref_offset`` -> ``tau_settle`` -> ``hdh_savings`` -> ``dry_active`` ->
-``vent_active`` -> ``surface_rh_mean`` -> ``mould_index`` ->
+``vent_comfort_latch`` -> ``surface_rh_mean`` -> ``mould_index`` ->
 ``mould_wet_hours`` -> ``mould_dry_hours`` -> ``mould_engaged``.  The FIRST structural
 throw stops the parse: every model parsed before the throwing key is kept,
 every later field stays undecoded (``None``), and it can never cost the
@@ -93,7 +93,7 @@ PAYLOAD_KEYS: Final[tuple[str, ...]] = (
     "tau_settle",
     "hdh_savings",
     "dry_active",
-    "vent_active",
+    "vent_comfort_latch",
     "surface_rh_mean",
     "mould_index",
     "mould_wet_hours",
@@ -197,7 +197,7 @@ class PersistedZoneState:
     last_commanded_hvac: str | None
     prev_device_mode: str | None
     # ADR-0066 humidity axis (defaulted: additive to the v1 store shape)
-    vent_active: bool = False
+    vent_comfort_latch: bool = False
     surface_rh_mean: float | None = None
     # ADR-0071 §4 VTT mould-dose model (defaulted: additive). Warm start 1.0
     # mirrors ``comfort.mould_risk.WARM_START_INDEX`` — a literal here, not an
@@ -254,7 +254,7 @@ class PersistedZoneState:
             ),
             "hdh_savings": self.hdh.to_dict(),
             "dry_active": self.dry_active,
-            "vent_active": self.vent_active,
+            "vent_comfort_latch": self.vent_comfort_latch,
             "surface_rh_mean": self.surface_rh_mean,
             "mould_index": self.mould_index,  # ADR-0071 §4 VTT dose model
             "mould_wet_hours": self.mould_wet_hours,
@@ -427,7 +427,7 @@ class DiagnosticsSection:
     comfort_activation: ComfortActivation | None = None  # ADR-0069 U2
     hdh: HdhSavings | None = None
     dry_active: bool | None = None
-    vent_active: bool | None = None
+    vent_comfort_latch: bool | None = None
     surface_rh_mean: float | None = None
     mould_index: float | None = None
     mould_wet_hours: float | None = None
@@ -627,9 +627,9 @@ def _decode_models(
         if isinstance(da, bool):
             # strict bool check — anything else leaves the latch alone.
             diag["dry_active"] = da
-        va = data.get("vent_active")
+        va = data.get("vent_comfort_latch")
         if isinstance(va, bool):
-            diag["vent_active"] = va
+            diag["vent_comfort_latch"] = va
         srm = data.get("surface_rh_mean")
         if isinstance(srm, int | float):
             diag["surface_rh_mean"] = float(srm)
