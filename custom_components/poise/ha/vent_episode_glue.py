@@ -37,11 +37,16 @@ _LOG = logging.getLogger(__name__)
 # the same rule as the surface-RH mean (#16).
 MAX_GAP_MIN = 5.0
 # #26 review: like for like. The table side counts what ``advice_transition``
-# would deliver (bus edges, plus a notification refresh without an edge); the
-# machine side splits its prompts the same way.
+# would deliver — BUS edges (what automations see), and notification refreshes
+# without an edge as if the notification were opted in (hypothetical for a
+# zone without it). The machine side counts its PROMPTS, split the same way.
+# ``discourage`` (keep it shut) is no request to close and stands apart; the
+# machine shows it but never rings for it, so it has no prompt column. The
+# columns are different units: compare per pair, never as summed totals.
 STAT_KEYS = (
     "legacy_open_edges",
     "legacy_close_edges",
+    "legacy_discourage_edges",
     "legacy_notification_updates",
     "episode_open_prompts",
     "episode_close_prompts",
@@ -53,7 +58,6 @@ STAT_KEYS = (
     "unconfirmed",
     "aborted",
 )
-_ASKS = ("close", "discourage")
 
 
 def window_reading(
@@ -126,10 +130,11 @@ def shadow_episode(
         first = res.state.prompts == 1 and not escalated
         bump = {
             "legacy_open_edges": em.fire_event and action == "open",
-            "legacy_close_edges": em.fire_event and action in _ASKS,
+            "legacy_close_edges": em.fire_event and action == "close",
+            "legacy_discourage_edges": em.fire_event and action == "discourage",
             "legacy_notification_updates": em.notify_create and not em.fire_event,
             "episode_open_prompts": res.prompt and first and res.action == "open",
-            "episode_close_prompts": res.prompt and first and res.action in _ASKS,
+            "episode_close_prompts": res.prompt and first and res.action == "close",
             "episode_reminders": res.prompt and not first and not escalated,
             "episode_escalations": escalated,
             "episodes": res.state.episode_id > prev.episode_id,

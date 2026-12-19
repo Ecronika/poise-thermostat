@@ -387,6 +387,7 @@ def test_stage_observe_healthy_sensor_resets_slope_detector() -> None:
     assert obs.window_open is False
     # #26 review (S03): the episode shadow reads THIS snapshot, not a re-read
     assert obs.contacts == contacts
+    assert obs.window_bypass is False  # decided once, read by the shadow too
 
 
 # ---------------------------------------------------------------------------

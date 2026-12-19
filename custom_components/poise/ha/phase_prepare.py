@@ -749,7 +749,7 @@ class PreparePhase:
                     rh=ing.rh,
                     contacts=obs.contacts,
                     window_open=obs.window_open,
-                    bypass=self._runtime.user.window_bypass,
+                    bypass=obs.window_bypass,
                     now=ing.now,
                 )
             )

@@ -352,6 +352,7 @@ class ObservationResult:
     health_updates: tuple[HealthUpdate, ...] = ()
     # #26 review: the contacts THIS tick decided on, for the episode shadow.
     contacts: tuple[BinarySensorSnapshot, ...] = ()
+    window_bypass: bool = False  # the bypass ``window_open`` was decided with
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

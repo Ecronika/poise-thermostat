@@ -194,6 +194,9 @@ def test_the_stored_episode_is_strict() -> None:
     )
     assert episode_from_dict(episode_to_dict(state)) == state
     assert episode_from_dict({}) == EpisodeState()  # additive: defaults
+    # a protection abort may end an episode before any airing
+    aborted = EpisodeState(phase="cooldown", outcome="aborted")
+    assert episode_from_dict(episode_to_dict(aborted)) == aborted
     for bad in (
         {"phase": "nonsense"},
         {"open_min": -1.0},
@@ -209,12 +212,21 @@ def test_the_stored_episode_is_strict() -> None:
         {"phase": "cooldown", "cooldown_scope": "moisture_out"},
         {"phase": "ventilating"},  # airing without an observed opening
         {"open_min": 3.0},  # open time without an observed opening
+        # an airing outcome without its airing (re-review): not reachable
+        {"phase": "cooldown", "outcome": "performed", "cooldown_scope": "moisture"},
+        {"phase": "cooldown", "outcome": "completed", "opened_seen": True},
     ):
         assert episode_from_dict(bad) is None, bad
 
 
 def test_the_codec_restores_the_episode_and_rejects_bad_counters() -> None:
-    state = EpisodeState(phase="cooldown", episode_id=2, outcome="unconfirmed")
+    state = EpisodeState(
+        phase="cooldown",
+        episode_id=2,
+        outcome="unconfirmed",
+        opened_seen=True,
+        open_min=4.0,
+    )
     payload = {
         "ekf": ThermalEKF().to_dict(),
         "vent_episode": episode_to_dict(state),
@@ -226,3 +238,15 @@ def test_the_codec_restores_the_episode_and_rejects_bad_counters() -> None:
         {**payload, "vent_episode_stats": {"prompts": -1}}, now_wall=0.0
     ).diagnostics
     assert bad.vent_episode_stats is None
+
+
+def test_keep_it_shut_is_counted_apart_from_a_request_to_close() -> None:
+    """Re-review: ``discourage`` is no close request, on either side."""
+    hum = HumidityRuntime()
+    shut = {**_ASK, "vent_action": "discourage", "vent_reason": "thermal_floor"}
+    out = _tick(hum, 0.0, shut, _SHUT)
+    stats = _stats(out)
+    assert stats["legacy_discourage_edges"] == 1
+    assert stats["legacy_close_edges"] == stats["episode_close_prompts"] == 0
+    assert out["vent_episode_action"] == "discourage"
+    assert out["vent_prompt"] is False  # shown, never rung

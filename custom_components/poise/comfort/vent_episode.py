@@ -1011,4 +1011,9 @@ def _restorable(s: EpisodeState) -> bool:
         and s.cooldown_scope in ("", *_REASON_CLASS.values())
         and (cooling or not (s.outcome or s.pending_reason))
         and (s.opened_seen or (s.phase != PHASE_VENTILATING and s.open_min == 0))
+        # an airing outcome needs its airing; ``aborted`` may follow at once
+        and (
+            s.outcome in ("", OUTCOME_ABORTED)
+            or (s.opened_seen and s.open_min >= _DEFAULT_CFG.min_airing_min - 1e-9)
+        )
     )
