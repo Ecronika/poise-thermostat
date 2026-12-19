@@ -2,7 +2,7 @@
 
 Hand-written cases prove the transitions we thought of. This module proves the
 ones we did not: it walks the whole reachable state space with a deterministic
-pseudo-random driver and checks twelve properties that must hold for EVERY
+pseudo-random driver and checks eighteen properties that must hold for EVERY
 sequence of resolver answers, window signals and tick lengths.
 
 Three real defects came from here and from nowhere else — a prompt budget that
@@ -42,6 +42,7 @@ from custom_components.poise.comfort.vent_episode import (
     EpisodeState,
     episode_protected,
     episode_step,
+    reason_class,
 )
 
 _CFG = EpisodeConfig()
@@ -62,6 +63,7 @@ _WINDOWS = (
     WINDOW_UNKNOWN,
 )
 _OPENISH = frozenset({WINDOW_OPEN, WINDOW_LIKELY_OPEN})
+_RANK = {"ok": 0, "warn": 1, "alert": 2}
 _CLOSEDISH = frozenset({WINDOW_CLOSED, WINDOW_LIKELY_CLOSED})
 # Every answer ``ventilation_advise`` can produce, as a triple.
 _ANSWERS = (
@@ -78,6 +80,7 @@ _ANSWERS = (
     ("close", "target_reached", "ok"),
     ("close", "cooled_off", "ok"),
     ("discourage", "too_dry", "warn"),
+    ("discourage", "thermal_floor", "warn"),  # #15 D admissibility
 )
 _SOURCES = (
     WINDOW_SOURCE_CONTACT,
@@ -113,9 +116,11 @@ def test_state_space_soak_holds_every_invariant() -> None:
     for _ in range(_RUNS):
         st = EpisodeState()
         prev: tuple[str, bool, bool] | None = None
+        ref_open, seen_before = 0.0, WINDOW_UNKNOWN
         for _ in range(rnd.randint(1, 40)):
             action, reason, level = rnd.choice(_ANSWERS)
             window = rnd.choice(_WINDOWS)
+            dt = rnd.choice(_TICKS)
             res = episode_step(
                 st,
                 action=action,
@@ -124,7 +129,7 @@ def test_state_space_soak_holds_every_invariant() -> None:
                 window=window,
                 window_source=rnd.choice(_SOURCES),
                 window_age_min=rnd.choice(_AGES),
-                dt_min=rnd.choice(_TICKS),
+                dt_min=dt,
             )
             s = res.state
             # 1 structure
@@ -208,6 +213,48 @@ def test_state_space_soak_holds_every_invariant() -> None:
                 or reason != s.pending_reason
             ):
                 broken.append(("pending-note", s.phase, s.pending_reason, action))
+            # 13 (#15 E) the outcome lives exactly as long as the cooldown
+            if s.outcome and s.phase != PHASE_COOLDOWN:
+                broken.append(("outcome-leak", s.phase, s.outcome))
+            # 14 (#15 E) within a cooldown, the rested class at no higher
+            # level never starts a new episode — noise and token changes rest
+            if (
+                st.phase == PHASE_COOLDOWN
+                and st.cooldown_scope
+                and action == "open"
+                and reason_class(reason) == st.cooldown_scope
+                and _RANK[level] <= _RANK[st.open_level]
+                and st.phase_min + min(dt, _CFG.max_tick_min) < st.cooldown_for_min
+                and s.phase != PHASE_COOLDOWN
+            ):
+                broken.append(("cooldown-broken-by-token", reason, level))
+            # 15 (#15 E) a dip or gap is held silently: an "open" carried over
+            # an idle resolver tick never rings
+            if action == "idle" and res.action == "open" and res.prompt:
+                broken.append(("prompt-on-idle", st.phase, reason))
+            # 18 (#25 review) the open time, recomputed independently: an
+            # interval counts when it began open and ended on a known reading
+            step = min(max(dt, 0.0), _CFG.max_tick_min)
+            if seen_before in _OPENISH and res.window_seen != WINDOW_UNKNOWN:
+                ref_open += step
+            if s.episode_id != st.episode_id:
+                ref_open = 0.0
+            if abs(s.open_min - ref_open) > 1e-9:
+                broken.append(("open-time", s.open_min, ref_open))
+            seen_before = res.window_seen
+            # 16 (#25 review) an airing outcome needs an observed, long
+            # enough opening
+            if s.outcome in ("performed", "completed", "unconfirmed") and not (
+                s.opened_seen and s.open_min >= _CFG.min_airing_min - 1e-9
+            ):
+                broken.append(("outcome-without-airing", s.outcome, s.open_min))
+            # 17 (#25 review) success is never claimed without its evidence
+            if (
+                s.outcome == "completed"
+                and st.phase != PHASE_COOLDOWN
+                and (action == "open" or reason == "no_data")
+            ):
+                broken.append(("completed-without-evidence", action, reason))
             prev = (s.phase, s.emergency, s.prompts >= _cap(s))
             st = s
     assert not broken, broken[:5]
