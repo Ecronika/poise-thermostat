@@ -387,9 +387,10 @@ class HumidityRuntime:
     )
 
     dry_active: bool = False  # ADR-0050/0051 dry-active hysteresis latch
-    # ADR-0066 humidity axis (advice-only): the ventilation-advice hysteresis
-    # latch and the ~48 h surface-RH EWMA (the mould CAUSE) — the mean must
-    # survive a restart or every reboot forgets days of wall history.
+    # ADR-0066 humidity axis (advice-only): the comfort reason's hysteresis
+    # latch (``moisture_out`` valid last tick, #15 D review) and the ~48 h
+    # surface-RH EWMA (the mould CAUSE) — the mean must survive a restart or
+    # every reboot forgets days of wall history.
     vent_active: bool = False
     surface_rh_mean: float | None = None
     # #16: monotonic instant of the last sample folded into the mean.

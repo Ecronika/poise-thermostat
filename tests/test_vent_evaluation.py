@@ -7,11 +7,14 @@ Package D is specified here as the old table plus exactly four changes:
 2. a protection episode with ``mould_engaged`` or >= 6 wet hours is named
    ``mold_risk`` (alert when the floor binds or is capped),
 3. at the thermal floor with the window shut an opening reason becomes
-   ``discourage/thermal_floor``,
+   ``discourage/thermal_floor``, naming the held-back reason and keeping
+   an ``alert``,
 4. an opening reason beats the END of the protection episode.
 
-(The moisture line moves to the zone's RH bound at the seam; both tables get
-the same ``moist_rh_pct``, so it is no difference here.) Two seeded sweeps,
+(The moisture line moves to the zone's RH bound at the seam, and the comfort
+hold reads the comfort reason's own latch instead of "any advice open"; both
+tables get the same values for these, so they are no difference here — the
+targeted sequence tests below pin them.) Two seeded sweeps,
 random and snapped onto every threshold; ADR-0074 names 400 000 + 400 000,
 CI runs a share (``POISE_VENT_SWEEP`` scales it).
 """
@@ -40,7 +43,7 @@ _BOOLS = (
     "room_at_thermal_floor",
     "window_open",
     "occupied",
-    "prev_advice_active",
+    "prev_moisture_comfort",
     "cool_capable",
     "fan_capable",
     "prev_heat_out",
@@ -123,20 +126,26 @@ _OLD_CFG = VentConfig(surface_limit_pct=1e9)  # change 1: old rule 1 off
 
 def _legacy(x: dict[str, Any]) -> VentilationAdvice:
     old = {k: v for k, v in x.items() if k not in ("mould_wet_hours", "mould_engaged")}
+    # the old table read its comfort hold from "any advice open"; the new one
+    # from the comfort reason's own latch — same input, new source (seam)
+    old["prev_advice_active"] = old.pop("prev_moisture_comfort")
     return legacy_ventilation_advise(**old, cfg=_OLD_CFG)
 
 
 def _expected(x: dict[str, Any]) -> VentilationAdvice:
     """Package D, written as the old table plus its four changes."""
     old = _legacy(x)
-    if old.action == "open" and x["room_at_thermal_floor"] and not x["window_open"]:
-        return VentilationAdvice("discourage", "thermal_floor", "warn", old.delta_gm3)
     if old.reason == "moisture_protect" and (
-        x["mould_engaged"] or x["mould_wet_hours"] >= _CFG.sustained_wet_h
+        x["mould_engaged"] or x["mould_wet_hours"] >= _CFG.sustained_wet_h - 1e-9
     ):
         alert = x["mold_floor_binding"] or x["mold_capped"]
-        return VentilationAdvice(
+        old = VentilationAdvice(
             "open", "mold_risk", "alert" if alert else "warn", old.delta_gm3
+        )
+    if old.action == "open" and x["room_at_thermal_floor"] and not x["window_open"]:
+        level = "alert" if old.level == "alert" else "warn"
+        return VentilationAdvice(
+            "discourage", "thermal_floor", level, old.delta_gm3, blocked=old.reason
         )
     if (old.action, old.reason) == ("close", "target_reached") and x[
         "prev_moisture_protect"
@@ -189,7 +198,7 @@ def test_n2_kitchen_closes_instead_of_opening() -> None:
             w_out_gm3=6.0,
             surface_rh_mean_pct=78.0,
             occupied=True,
-            prev_advice_active=False,
+            prev_moisture_comfort=False,
             rh_pct=66.0,
             rh_max_safe_pct=62.0,
             surface_needs_warmer=True,
@@ -210,7 +219,7 @@ def test_nothing_valid_resolves_to_the_idle_cause() -> None:
         co2_ppm=None,
         window_open=False,
         occupied=False,
-        prev_advice_active=False,
+        prev_moisture_comfort=False,
     )
     assert ev.verdicts == ()
     assert ev.hard_close is None and ev.soft_veto is None
@@ -229,7 +238,7 @@ def _base(**over: Any) -> dict[str, Any]:
         "co2_ppm": None,
         "window_open": True,
         "occupied": False,
-        "prev_advice_active": True,
+        "prev_moisture_comfort": True,
         "rh_pct": 69.5,
         "rh_max_safe_pct": 63.3,
         "room_c": 22.4,
@@ -258,7 +267,7 @@ def test_running_free_cooling_is_not_also_cooled_off() -> None:
             room_c=27.0,
             room_decide_c=27.0,
             t_out_c=19.0,
-            prev_advice_active=True,
+            prev_moisture_comfort=True,
             prev_heat_out=True,
         )
     )
@@ -316,7 +325,7 @@ def test_at_the_thermal_floor_no_opening_is_prompted() -> None:
 
 def test_comfort_airing_waits_for_the_rh_bound() -> None:
     """#15 D: ``moisture_out`` from the comfort upper bound (60 % default)."""
-    room = {"rh_max_safe_pct": 90.0, "occupied": True, "prev_advice_active": False}
+    room = {"rh_max_safe_pct": 90.0, "occupied": True, "prev_moisture_comfort": False}
     assert _advice(rh_pct=59.9, **room)[:2] == ("idle", "no_gain")
     assert _advice(rh_pct=60.0, **room)[:2] == ("open", "moisture_out")
 
@@ -350,3 +359,110 @@ def test_escalation_refreshes_the_notification_without_an_event() -> None:
         level="warn",
     )
     assert (em.fire_event, em.notify_create, em.notify_dismiss) == (False, True, False)
+
+
+def _sequence(*ticks: dict[str, Any]) -> list[tuple[str, str, str, str | None]]:
+    """Run ticks through the table with the seam's feedback (shadows): the
+    previous published reason and the comfort reason's own latch."""
+    prev, latch, out = "", False, []
+    for over in ticks:
+        x = _base(
+            window_open=False,
+            prev_moisture_protect=prev in ("moisture_protect", "mold_risk"),
+            prev_moisture_airing=prev == "moisture_out",
+            prev_heat_out=prev == "heat_out",
+            prev_moisture_comfort=latch,
+        )
+        x.update(over)
+        ev = evaluate_ventilation(**x)
+        v = resolve(ev)
+        latch, prev = "moisture_out" in ev.open_reasons, v.reason
+        out.append((v.action, v.reason, v.level, v.blocked))
+    return out
+
+
+_PROTECT = {"rh_pct": 65.0, "rh_max_safe_pct": 63.0, "w_in_gm3": 11.2, "w_out_gm3": 7.2}
+# protection gone, comfort met except its own entry: delta 2.0 < 3.0
+_COMFORT_2 = {
+    "occupied": True,
+    "rh_pct": 62.0,
+    "rh_max_safe_pct": 64.0,
+    "w_in_gm3": 10.7,
+    "w_out_gm3": 8.7,
+}
+
+
+def test_protection_hands_no_hold_line_to_the_comfort_entry() -> None:
+    """#15 D review (P1): a comfort reason valid for the first time needs its
+    own entry (3.0 g/m³), whatever other reason was open before."""
+    assert _sequence(_PROTECT, _COMFORT_2)[1][0] == "idle"
+    escalated = _sequence({**_PROTECT, "mould_wet_hours": 7.0}, _COMFORT_2)
+    assert escalated[0][1] == "mold_risk"
+    assert escalated[1][0] == "idle"
+
+
+def test_free_cooling_hands_no_hold_line_to_the_comfort_entry() -> None:
+    summer = {
+        "w_in_gm3": 10.0,
+        "w_out_gm3": 8.0,
+        "rh_pct": 40.0,
+        "room_c": 27.0,
+        "room_decide_c": 27.0,
+        "t_out_c": 19.0,
+        "occupied": True,
+    }
+    run = _sequence(summer, {**summer, "rh_pct": 62.0})
+    assert [r[1] for r in run] == ["heat_out", "heat_out"]
+    ev = evaluate_ventilation(
+        **_base(
+            window_open=False,
+            prev_heat_out=True,
+            prev_moisture_comfort=False,
+            **{**summer, "rh_pct": 62.0},
+        )
+    )
+    assert "moisture_out" not in ev.open_reasons
+
+
+def test_a_running_comfort_airing_holds_down_to_its_own_line() -> None:
+    start = {**_COMFORT_2, "w_out_gm3": 7.2}  # delta 3.5: entry
+    run = _sequence(start, _COMFORT_2)  # delta 2.0: hold
+    assert [r[1] for r in run] == ["moisture_out", "moisture_out"]
+
+
+def test_a_blocked_mould_risk_stays_visible_and_urgent() -> None:
+    """#15 D review (P2): at the floor the advice keeps the reason it holds
+    back, and a capped floor keeps its ``alert``."""
+    run = _sequence(
+        {
+            **_PROTECT,
+            "room_at_thermal_floor": True,
+            "mould_engaged": True,
+            "mold_capped": True,
+        }
+    )
+    assert run == [("discourage", "thermal_floor", "alert", "mold_risk")]
+    plain = _sequence({**_PROTECT, "room_at_thermal_floor": True})
+    assert plain == [("discourage", "thermal_floor", "warn", "moisture_protect")]
+
+
+def test_six_wet_hours_from_minute_steps_escalate_on_time() -> None:
+    """#15 D review (P3): 360 real one-minute steps of the dose land a hair
+    under 6.0 h; the escalation still happens at the sixth hour."""
+    from custom_components.poise.comfort.mould_risk import evaluate
+
+    idx, wet, dry = 1.0, 0.0, 0.0
+    for _ in range(360):
+        r = evaluate(
+            t_room=20.0,
+            rh_room=85.0,
+            t_out=0.0,
+            index=idx,
+            wet_hours=wet,
+            dry_hours=dry,
+            dt_h=1 / 60,
+            was_engaged=False,
+        )
+        idx, wet, dry = r.index, r.wet_hours, r.dry_hours
+    assert wet != 6.0 and abs(wet - 6.0) < 1e-9
+    assert _sequence({**_PROTECT, "mould_wet_hours": wet})[0][1] == "mold_risk"

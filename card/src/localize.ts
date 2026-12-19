@@ -98,6 +98,7 @@ const EN: Dict = {
   vent_mold_guard: "mould protection",
   vent_keep: "Keep closed",
   vent_thermal_floor: "too cold to air",
+  vent_thermal_floor_risk: "mould risk, too cold to air",
 };
 const DE: Dict = {
   in_band: "Im Komfortband",
@@ -194,6 +195,7 @@ const DE: Dict = {
   vent_mold_guard: "Schimmelschutz",
   vent_keep: "Geschlossen halten",
   vent_thermal_floor: "zu kalt zum Lüften",
+  vent_thermal_floor_risk: "Schimmelrisiko, zu kalt zum Lüften",
 };
 
 export function t(lang: string | undefined, key: string): string {

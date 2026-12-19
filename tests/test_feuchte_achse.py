@@ -96,7 +96,7 @@ def _advise(**kw: object) -> VentilationAdvice:
         "co2_ppm": None,
         "window_open": False,
         "occupied": True,
-        "prev_advice_active": False,
+        "prev_moisture_comfort": False,
     }
     base.update(kw)
     return ventilation_advise(**base)  # type: ignore[arg-type]
@@ -143,7 +143,7 @@ def test_rule3_hysteresis_latch_asymmetric() -> None:
     # delta 2.0 is below the 3.0 entry but above the 1.5 exit
     fresh = _advise(w_in_gm3=10.0, w_out_gm3=8.0)
     assert fresh.action == "idle"
-    held = _advise(w_in_gm3=10.0, w_out_gm3=8.0, prev_advice_active=True)
+    held = _advise(w_in_gm3=10.0, w_out_gm3=8.0, prev_moisture_comfort=True)
     assert held.action == "open" and held.advice_active
 
 
@@ -550,7 +550,7 @@ def _n4_advise(**over: object) -> VentilationAdvice:
         co2_ppm=None,
         window_open=False,
         occupied=True,
-        prev_advice_active=False,
+        prev_moisture_comfort=False,
     )
     base.update(over)
     return ventilation_advise(**base)  # type: ignore[arg-type]
@@ -865,13 +865,13 @@ def test_n6b_stand_down_shares_the_moisture_rule_own_hysteresis() -> None:
     # 2.5 and 2.0: below the 3.0 entry, above the 1.5 exit — the episode holds
     for w_out in (9.5, 10.0):
         advice = _over_the_line(
-            w_out_gm3=w_out, prev_moisture_airing=True, prev_advice_active=True
+            w_out_gm3=w_out, prev_moisture_airing=True, prev_moisture_comfort=True
         )
         assert (advice.action, advice.reason) == ("open", "moisture_out"), w_out
     # ... and the tick the episode expires the guard takes over in the SAME
     # tick, not one later: no ``idle`` gap over an open window and wet walls.
     ended = _over_the_line(
-        w_out_gm3=10.6, prev_moisture_airing=True, prev_advice_active=True
+        w_out_gm3=10.6, prev_moisture_airing=True, prev_moisture_comfort=True
     )
     assert (ended.action, ended.reason) == ("close", "mold_guard")
 
@@ -889,7 +889,7 @@ def test_n6b_stand_down_needs_the_whole_moisture_reason_not_just_the_gain() -> N
             w_out_gm3=10.4,
             occupied=False,
             prev_moisture_airing=running,
-            prev_advice_active=running,
+            prev_moisture_comfort=running,
         )
         assert (advice.action, advice.reason) == ("close", "mold_guard"), running
 
@@ -914,7 +914,7 @@ def test_n6b_cold_winter_air_does_not_switch_the_guard_off() -> None:
         rh_max_safe_pct=58.4,
         surface_rh_mean_pct=54.8,
         prev_moisture_airing=False,
-        prev_advice_active=False,
+        prev_moisture_comfort=False,
     )
     assert (winter.action, winter.reason) == ("close", "mold_guard")
 

@@ -281,6 +281,7 @@ export function ventChip(
   action: unknown,
   reason: unknown,
   level?: unknown,
+  blocked?: unknown,
 ): VentChip | null {
   const r = typeof reason === "string" ? reason : "";
   const alert = level === "alert";
@@ -292,7 +293,10 @@ export function ventChip(
     return { labelKey: "vent_close", reasonKey: `vent_${r}`, alert };
   }
   if (action === "discourage" && VENT_KEEP_REASONS.includes(r)) {
-    return { labelKey: "vent_keep", reasonKey: `vent_${r}`, alert };
+    // #15 D review: name the mould risk the floor holds back.
+    const risk = blocked === "mold_risk" || blocked === "moisture_protect";
+    const reasonKey = `vent_${r}${risk ? "_risk" : ""}`;
+    return { labelKey: "vent_keep", reasonKey, alert };
   }
   return null;
 }

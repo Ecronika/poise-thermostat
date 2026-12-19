@@ -619,10 +619,15 @@ export class PoiseCard extends LitElement implements LovelaceCard {
     // ADR-0066 B: ventilation advice — a chip (override_clamped pattern), not a
     // lamp; it carries text, no measurand. Gated with the humidity element.
     // Derived from vent_action ("open" IS advice-active by definition) —
-    // vent_advice_active is a payload/latch key, deliberately NOT an entity
+    // vent_comfort_latch is a payload/latch key, deliberately NOT an entity
     // attribute (v0.181.1 fix: the attribute read could never fire).
     const vent = r.chips.has("humidity")
-      ? ventChip(a["vent_action"], a["vent_reason"], a["vent_level"])
+      ? ventChip(
+          a["vent_action"],
+          a["vent_reason"],
+          a["vent_level"],
+          a["vent_blocked_reason"],
+        )
       : null;
     if (vent) {
       const base = t(lang, vent.labelKey);

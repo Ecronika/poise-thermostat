@@ -101,10 +101,13 @@ class VentilationAdvice:
     #             no_gain|no_data
     level: str  # "ok" | "warn" | "alert" (card urgency)
     delta_gm3: float | None  # w_in - w_out behind the advice (None w/o data)
+    # #15 D review: the opening reason a ``discourage/thermal_floor`` holds
+    # back, so the risk stays visible while airing is not advised.
+    blocked: str | None = None
 
     @property
     def advice_active(self) -> bool:
-        """The hysteresis latch fed back as ``prev_advice_active``."""
+        """The advice asks for an open window."""
         return self.action == "open"
 
 
@@ -191,7 +194,7 @@ def evaluate_ventilation(
     co2_ppm: float | None,
     window_open: bool,
     occupied: bool,
-    prev_advice_active: bool,
+    prev_moisture_comfort: bool,
     cfg: VentConfig = _DEFAULT,
     rh_pct: float | None = None,
     room_c: float | None = None,
@@ -344,7 +347,10 @@ def evaluate_ventilation(
     # humidity lines, so a room that has dried below them stops being a
     # reason to keep the window open even while the outside air is still
     # much drier.
-    threshold = cfg.delta_off_gm3 if prev_advice_active else cfg.delta_on_gm3
+    # #15 D review: the comfort reason's OWN latch — it was valid last tick,
+    # even when a higher reason won — not "any advice was open", which let a
+    # protection or free-cooling episode hand its hold line to a comfort entry.
+    threshold = cfg.delta_off_gm3 if prev_moisture_comfort else cfg.delta_on_gm3
     moisture_comfort_condition = (
         occupied
         and delta is not None
@@ -391,9 +397,8 @@ def evaluate_ventilation(
     # whether the fabric is over its line, only about what to do while the
     # window is open, and there the stand-down below decides.
     #
-    # Own hysteresis on the own reason, not on the global ``prev_advice_active``
-    # anchor: entry at ``delta_on``, hold at ``delta_off``. That is the
-    # cause-specific shape the rest of the axis is meant to grow into.
+    # Own hysteresis on the own reason: entry at ``delta_on``, hold at
+    # ``delta_off`` — the same shape the comfort entry has since #15 D.
     protect_threshold = cfg.delta_off_gm3 if prev_moisture_protect else cfg.delta_on_gm3
     protect_reason_valid = (
         rh_pct is not None
@@ -494,7 +499,9 @@ def evaluate_ventilation(
     # same condition, so the advice time does not grow, only its message and
     # urgency (alert once the floor costs heat or can no longer protect).
     if protect_reason_valid and (
-        mould_engaged or mould_wet_hours >= cfg.sustained_wet_h
+        # same tolerance as the dose's own wet-hour edge (``acute_wet``): a
+        # sum of real-time steps lands a hair under an exact 6 h
+        mould_engaged or mould_wet_hours >= cfg.sustained_wet_h - 1e-9
     ):
         level = "alert" if (mold_floor_binding or mold_capped) else "warn"
         found.append(VentilationAdvice("open", "mold_risk", level, _d))
@@ -597,12 +604,18 @@ def evaluate_ventilation(
     # #15 D admissibility: at the thermal floor an open window is closed again
     # at once (rule 5a), so with the window shut no opening reason is
     # prompted — the advice says "keep closed" and the reason stays visible.
-    if (
-        room_at_thermal_floor
-        and not window_open
-        and any(v.action == "open" for v in found)
-    ):
-        found.append(VentilationAdvice("discourage", "thermal_floor", "warn", _d))
+    held = [v for v in found if v.action == "open"]
+    if room_at_thermal_floor and not window_open and held:
+        urgent = any(v.level == "alert" for v in held)  # a capped floor stays urgent
+        found.append(
+            VentilationAdvice(
+                "discourage",
+                "thermal_floor",
+                "alert" if urgent else "warn",
+                _d,
+                blocked=held[0].reason,
+            )
+        )
     # Rule 3t close — the free-cooling episode ends (edge gone, room in band,
     # or outside turned muggy) while the window is still open. AFTER rules
     # 3/4 on purpose: a still-valid moisture/CO2 reason keeps the window open.

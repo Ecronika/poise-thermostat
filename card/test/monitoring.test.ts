@@ -452,6 +452,16 @@ test("ventChip shows the open advice and the mould guard only (ADR-0066 N2)", ()
     alert: false,
   });
   assert.equal(t("de", "vent_thermal_floor"), "zu kalt zum Lüften");
+  // #15 D review: the held-back mould risk stays named and urgent.
+  assert.deepEqual(ventChip("discourage", "thermal_floor", "alert", "mold_risk"), {
+    labelKey: "vent_keep",
+    reasonKey: "vent_thermal_floor_risk",
+    alert: true,
+  });
+  assert.equal(
+    t("de", "vent_thermal_floor_risk"),
+    "Schimmelrisiko, zu kalt zum Lüften",
+  );
   assert.equal(ventChip("discourage", "too_dry", "warn"), null);
   assert.equal(ventChip("idle", "no_gain", "ok"), null);
   assert.equal(ventChip(null, null, null), null);

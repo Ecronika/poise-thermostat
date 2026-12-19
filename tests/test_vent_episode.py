@@ -662,7 +662,8 @@ def test_oracle_flags_come_from_the_phase_not_from_the_last_token() -> None:
         phase=PHASE_VENTILATING, reason="target_reached", owner="moisture_protect"
     )
     f = oracle_flags(running)
-    assert f["prev_advice_active"] and f["prev_moisture_protect"]
+    # #15 D review: the comfort hold belongs to the comfort reason alone
+    assert f["prev_moisture_protect"] and not f["prev_moisture_comfort"]
     assert not f["prev_moisture_airing"]
     done = EpisodeState(phase=PHASE_COOLDOWN, owner="moisture_protect")
     assert not any(oracle_flags(done).values())

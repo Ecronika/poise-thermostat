@@ -927,7 +927,7 @@ class PreparePhase:
             # Fold the advice latch back (ADR-0066). The surface mean is NOT
             # read back from the band: that value is rounded for display (#16).
             self._runtime.humidity.vent_active = bool(
-                band.get("vent_advice_active", False)
+                band.get("vent_comfort_latch", False)
             )
             # Rule 3t dT hysteresis anchor (transient, restart -> dt_on again).
             self._runtime.humidity.vent_reason = str(band.get("vent_reason") or "")
