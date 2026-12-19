@@ -114,6 +114,7 @@ from ..safety.sensor_watchdog import frozen_safe_target, humidity_sensor_health
 from .input_reader import InputReader
 from .tick_snapshot import TickConfigSnapshot, ZoneBindings
 from .vent_advice import announce_vent_advice, outdoor_rh
+from .vent_episode_glue import shadow_episode
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids the import cycle
     from .forecast_provider import ForecastProvider
@@ -740,6 +741,18 @@ class PreparePhase:
         climate_diag = self._climate_shadows(
             ing, obs, sp, lvl, op, decision, wt, live, bindings, config
         )
+        if "vent_action" in climate_diag:  # #15 E2: episode machine, shadow only
+            climate_diag.update(
+                shadow_episode(
+                    self._runtime.humidity,
+                    climate_diag,
+                    rh=ing.rh,
+                    contacts=self._reader.read_windows(),
+                    window_open=obs.window_open,
+                    bypass=self._runtime.user.window_bypass,
+                    now=ing.now,
+                )
+            )
         announce_vent_advice(
             self._hass,
             self._runtime.humidity,

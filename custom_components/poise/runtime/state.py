@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Final
 
+from ..comfort.vent_episode import EpisodeState
 from ..control.comfort_activation import ComfortActivation
 from ..control.dynamics import DeviceDynamics
 from ..control.fan_first import FanFirstState
@@ -383,6 +384,8 @@ class HumidityRuntime:
             "mould_wet_hours",
             "mould_dry_hours",
             "mould_engaged",
+            "vent_episode",
+            "vent_episode_stats",
         }
     )
 
@@ -422,6 +425,12 @@ class HumidityRuntime:
     # #24 review: the reason a ``discourage/thermal_floor`` held back last
     # tick — the hold anchor of the shown risk. Transient like ``vent_reason``.
     vent_blocked: str = ""
+    # #15 E2 (ADR-0074 steps 4/5): the episode machine, run in SHADOW — its
+    # state survives a restart (a cooldown must outlive a reboot), its field
+    # counters too; the time anchor is transient (a restart ages nothing).
+    vent_episode: EpisodeState = EpisodeState()
+    vent_episode_stats: dict[str, int] = field(default_factory=dict)
+    vent_episode_mono: float | None = None
     # ADR-0071 §4: VTT/Hukka&Viitanen mould-dose model (comfort/mould_risk.py
     # ``evaluate``). Persisted (multi-day dose, must survive a restart).
     # Warm start 1.0 mirrors ``comfort.mould_risk.WARM_START_INDEX`` — written

@@ -42,6 +42,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from custom_components.poise.comfort.vent_episode import EpisodeState, episode_to_dict
 from custom_components.poise.const import (
     CONF_ACTUATOR,
     CONF_CATEGORY,
@@ -133,6 +134,9 @@ def _snapshot_from_attributes(coord: Any) -> codec.PersistedZoneState:
         comfort_activation=coord.runtime.diagnostics.comfort_activation,
         hdh=coord.runtime.diagnostics.hdh,
         dry_active=coord.runtime.humidity.dry_active,
+        # #15 E2: the shadow episode has stepped on the real ticks
+        vent_episode=episode_to_dict(coord.runtime.humidity.vent_episode),
+        vent_episode_stats=dict(coord.runtime.humidity.vent_episode_stats),
         enabled=coord.runtime.user.enabled,
         preset=coord.runtime.user.preset,
         climate_mode=coord.runtime.user.climate_mode,
@@ -306,3 +310,40 @@ async def test_model_corruption_logs_single_exception_record(
     assert coord.preset is OverrideMode.ECO
     assert coord.runtime.user.override == 21.5
     assert coord.runtime.user.override_reason == "device_adopt_setpoint"
+
+
+async def test_a_vent_episode_cooldown_survives_a_reload(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """#15 E2 (ADR-0074 step 5): the shadow episode — a running cooldown and
+    the field counters — comes back after a restart; the time anchor does not
+    (a restart ages nothing, credits no open time)."""
+    _set_states(hass)
+    entry = await _setup(hass)
+    coord: Any = entry.runtime_data
+    resting = EpisodeState(
+        phase="cooldown",
+        owner="moisture_protect",
+        episode_id=3,
+        cooldown_for_min=120.0,
+        cooldown_scope="moisture",
+        outcome="performed",
+        opened_seen=True,
+        open_min=4.0,
+    )
+    coord.runtime.humidity.vent_episode = resting
+    coord.runtime.humidity.vent_episode_stats = {"prompts": 2, "performed": 1}
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    restored: Any = entry.runtime_data
+    episode = restored.runtime.humidity.vent_episode
+    assert (episode.phase, episode.outcome, episode.cooldown_scope) == (
+        "cooldown",
+        "performed",
+        "moisture",
+    )
+    assert episode.phase_min == 0.0  # the setup tick aged nothing
+    assert restored.runtime.humidity.vent_episode_stats["performed"] == 1
+    attrs = hass.states.get("climate.test_room").attributes
+    assert attrs["vent_phase"] == "cooldown"
+    assert attrs["vent_outcome"] == "performed"

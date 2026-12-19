@@ -687,6 +687,10 @@ class ZoneRuntime:
             self.humidity.mould_dry_hours = diag.mould_dry_hours
         if diag.mould_engaged is not None:
             self.humidity.mould_engaged = diag.mould_engaged
+        if diag.vent_episode is not None:  # #15 E2: a cooldown outlives a reboot
+            self.humidity.vent_episode = diag.vent_episode
+        if diag.vent_episode_stats is not None:
+            self.humidity.vent_episode_stats = diag.vent_episode_stats
 
     def seed_ekf_cold_start(
         self,

@@ -90,6 +90,8 @@ EXPECTED_PAYLOAD_KEYS = (
     "mould_wet_hours",
     "mould_dry_hours",
     "mould_engaged",
+    "vent_episode",
+    "vent_episode_stats",
     "window_bypass",
     "preset",
     "enabled",
@@ -261,7 +263,7 @@ def test_encode_key_snapshot_exact() -> None:
     assert list(payload) == list(EXPECTED_PAYLOAD_KEYS)
     assert list(codec.PAYLOAD_KEYS) == list(EXPECTED_PAYLOAD_KEYS)
     # +0066 +0067 +0060 +0068/0069, +P1.4 cal_baseline/cal_entity, +0071 mould
-    assert len(set(EXPECTED_PAYLOAD_KEYS)) == 48
+    assert len(set(EXPECTED_PAYLOAD_KEYS)) == 50
 
 
 def test_encode_values_match_save_payload_transforms() -> None:
