@@ -724,6 +724,7 @@ def stage_safety_floors(
     *,
     entry_id: str,
     humidity_entity: str | None,
+    report_loss: bool,
     psychro_dewpoint_fn: Callable[[float, float], float],
     mould_state: tuple[float, float, float],
     was_engaged: bool,
@@ -756,11 +757,12 @@ def stage_safety_floors(
             dt_h=dt_h,
             was_engaged=was_engaged,
         )
-        # A humidity sensor that dropped out disables mould protection -> say so.
+        # A humidity sensor that dropped out disables mould protection -> say
+        # so once the glue's outage clock says it lasts (``report_loss``).
         pending.append(
             HealthUpdate(
                 issue_id=f"mould_protection_inactive_{entry_id}",
-                active=humidity_entity is not None and ing.rh is None,
+                active=report_loss,
                 translation_key="mould_protection_inactive",
                 placeholders={"entity": humidity_entity or ""},
             )

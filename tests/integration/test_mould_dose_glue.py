@@ -23,6 +23,7 @@ from custom_components.poise.const import (
     CONF_OUTDOOR_SENSOR,
     CONF_TEMP_SENSOR,
     DOMAIN,
+    UNAVAILABLE_REPORT_AFTER_S,
 )
 
 _MIN_H = 60.0 / 3600.0
@@ -178,6 +179,10 @@ async def test_impossible_humidity_is_no_reading(hass: HomeAssistant) -> None:
     assert attrs["mould_reason"] == "no_humidity"
     assert attrs["abs_humidity_gm3"] is None
     issue_id = f"mould_protection_inactive_{entry.entry_id}"
+    # the repair follows the shared report delay, like a dropped sensor
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    clock.advance(UNAVAILABLE_REPORT_AFTER_S)
+    await coord.async_refresh()
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
 
 

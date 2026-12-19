@@ -110,7 +110,7 @@ from ..runtime.tick_result import (
 from ..runtime.zone_runtime import ZoneRuntime
 from ..safety import sensor_watchdog
 from ..safety.heating_failure import actuator_cooling, actuator_running
-from ..safety.sensor_watchdog import frozen_safe_target
+from ..safety.sensor_watchdog import frozen_safe_target, humidity_sensor_health
 from .input_reader import InputReader
 from .tick_snapshot import TickConfigSnapshot, ZoneBindings
 from .vent_advice import announce_vent_advice, outdoor_rh
@@ -231,8 +231,13 @@ class PreparePhase:
         #18: the step is the real time since the last OBSERVED evaluation (real
         room reading and humidity); the first sample, a restart, a substituted
         temperature or a gap > 5 min books nothing.
+        A lost humidity reading is reported only after the shared report
+        delay, so a restart or a radio blip raises no repair.
         """
         hum = self._runtime.humidity
+        loss = humidity_sensor_health(
+            hum, ing.rh, ing.now, bindings.entry_id, bindings.humidity
+        )
         observed = ing.rh is not None and ing.reading.sensor_ok
         last = hum.mould_mono if observed else None
         step_s = 0.0 if last is None else ing.now - last
@@ -240,6 +245,7 @@ class PreparePhase:
             ing,
             entry_id=bindings.entry_id,
             humidity_entity=bindings.humidity,
+            report_loss=loss.active,
             psychro_dewpoint_fn=psychrometrics.dewpoint,
             mould_state=(hum.mould_index, hum.mould_wet_hours, hum.mould_dry_hours),
             was_engaged=hum.mould_engaged,
