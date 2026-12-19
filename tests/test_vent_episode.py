@@ -161,7 +161,10 @@ def test_manual_close_ends_the_episode_early() -> None:
     # still holds is a PERFORMED airing — the load remains, so the class of
     # the need rests for the long cooldown instead of a blanket 10 min.
     s = EpisodeState(
-        phase=PHASE_VENTILATING, reason="moisture_out", owner="moisture_out"
+        phase=PHASE_VENTILATING,
+        reason="moisture_out",
+        owner="moisture_out",
+        opened_seen=True,  # #15 E review: an airing needs an observed opening
     )
     r = _step(s, action="open", reason="moisture_out", level="ok", window=WINDOW_CLOSED)
     assert r.state.phase == PHASE_COOLDOWN
@@ -421,7 +424,10 @@ def test_discourage_survives_the_tick_an_episode_ends_on() -> None:
     the moment it became actionable.
     """
     v = EpisodeState(
-        phase=PHASE_VENTILATING, reason="moisture_out", owner="moisture_out"
+        phase=PHASE_VENTILATING,
+        reason="moisture_out",
+        owner="moisture_out",
+        opened_seen=True,
     )
     ended = _step(
         v, action="discourage", reason="too_dry", level="warn", window=WINDOW_CLOSED
@@ -543,7 +549,10 @@ def test_cooldown_gags_comfort_but_never_building_protection() -> None:
 def test_a_reached_goal_only_rests_its_own_reason() -> None:
     """Anti-chatter for the reason that just finished — not a blanket gag."""
     s = EpisodeState(
-        phase=PHASE_STOP_REQUESTED, reason="target_reached", owner="moisture_out"
+        phase=PHASE_STOP_REQUESTED,
+        reason="target_reached",
+        owner="moisture_out",
+        opened_seen=True,
     )
     r = _step(s, action="idle", reason="no_gain", level="ok", window=WINDOW_CLOSED)
     # #15 E: the scope is the reason's CLASS — a token change is no new need
@@ -1204,6 +1213,7 @@ _PROTECT = {"action": "open", "reason": "moisture_protect", "level": "warn"}
 
 def _performed_protection() -> EpisodeResult:
     airing = _live(EpisodeState(), **_PROTECT, window=WINDOW_OPEN, dt_min=5.0)
+    airing = _live(airing.state, **_PROTECT, window=WINDOW_OPEN, dt_min=5.0)
     return _live(airing.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=5.0)
 
 
@@ -1280,3 +1290,79 @@ def test_an_unknown_window_never_completes_an_airing() -> None:
     for _ in range(30):
         r = _live(r.state, window=WINDOW_UNKNOWN, dt_min=5.0)
         assert r.outcome != "completed"
+
+
+# --- review of #25: an outcome needs its evidence -----------------------------
+
+
+def _aired(**last: object) -> EpisodeResult:
+    """Asked, opened and aired for 4 min; ``last`` is the closing tick."""
+    r = _live(EpisodeState(), **_PROTECT)
+    for _ in range(2):
+        r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=2.0)
+    return _live(r.state, **{"window": WINDOW_CLOSED, **last})
+
+
+def test_e01_a_close_during_a_data_gap_claims_no_success() -> None:
+    r = _aired(reason="no_data")
+    assert (r.state.phase, r.outcome) == (PHASE_COOLDOWN, "unconfirmed")
+    assert r.state.cooldown_for_min == _CFG.cooldown_performed_min
+
+
+def test_e02_a_close_during_a_dip_claims_no_success() -> None:
+    assert _aired(reason="no_gain").outcome == "unconfirmed"
+
+
+def test_e03_a_close_without_an_observed_opening_is_no_airing() -> None:
+    r = _live(EpisodeState(), **_PROTECT, window=WINDOW_UNKNOWN)
+    for _ in range(2):  # the reason drops for 6 min: stop request (airing_done)
+        r = _live(r.state, window=WINDOW_UNKNOWN, dt_min=3.0)
+    assert r.state.phase == PHASE_STOP_REQUESTED
+    back = _live(r.state, **_PROTECT, window=WINDOW_CLOSED)
+    assert (back.state.phase, back.outcome) == (PHASE_REQUESTED, "")
+
+
+def test_e04_e05_a_short_opening_is_no_airing_on_any_path() -> None:
+    r = _live(EpisodeState(), **_PROTECT)
+    r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.5)
+    gap = _live(r.state, reason="no_data", window=WINDOW_CLOSED, dt_min=0.5)
+    assert (gap.state.phase, gap.outcome) == (PHASE_IDLE, "")
+    stop = EpisodeState(
+        phase=PHASE_STOP_REQUESTED,
+        reason="airing_done",
+        owner="moisture_protect",
+        opened_seen=True,
+        open_min=0.5,
+    )
+    shut = _live(stop, window=WINDOW_CLOSED)
+    assert (shut.state.phase, shut.outcome) == (PHASE_IDLE, "")
+
+
+def test_e06_opening_during_a_gap_is_no_immediate_close() -> None:
+    r = _live(EpisodeState(), **_PROTECT)
+    opened = _live(r.state, reason="no_data", window=WINDOW_OPEN)
+    assert (opened.state.phase, opened.action, opened.reason) == (
+        PHASE_VENTILATING,
+        "open",
+        "moisture_protect",
+    )
+
+
+def test_e07_a_protection_close_beats_the_hold() -> None:
+    r = _live(EpisodeState(), **_PROTECT, window=WINDOW_OPEN)
+    dip = _live(r.state, window=WINDOW_OPEN)
+    assert dip.action == "open"
+    close = _live(
+        dip.state, action="close", reason="mold_guard", level="warn", window=WINDOW_OPEN
+    )
+    assert (close.action, close.reason, close.prompt) == ("close", "mold_guard", True)
+
+
+def test_e08_a_short_opening_keeps_the_current_urgency() -> None:
+    alert = {"action": "open", "reason": "mold_risk", "level": "alert"}
+    r = _live(EpisodeState(), **_PROTECT)
+    r = _live(r.state, **alert, window=WINDOW_OPEN, dt_min=0.5)
+    r = _live(r.state, **alert, window=WINDOW_CLOSED, dt_min=0.5)
+    assert (r.state.phase, r.state.level) == (PHASE_REQUESTED, "alert")
+    gap = _live(r.state, reason="no_data")
+    assert (gap.action, gap.level) == ("open", "alert")

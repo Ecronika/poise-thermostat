@@ -2,7 +2,7 @@
 
 Hand-written cases prove the transitions we thought of. This module proves the
 ones we did not: it walks the whole reachable state space with a deterministic
-pseudo-random driver and checks fifteen properties that must hold for EVERY
+pseudo-random driver and checks seventeen properties that must hold for EVERY
 sequence of resolver answers, window signals and tick lengths.
 
 Three real defects came from here and from nowhere else — a prompt budget that
@@ -231,6 +231,19 @@ def test_state_space_soak_holds_every_invariant() -> None:
             # an idle resolver tick never rings
             if action == "idle" and res.action == "open" and res.prompt:
                 broken.append(("prompt-on-idle", st.phase, reason))
+            # 16 (#25 review) an airing outcome needs an observed, long
+            # enough opening
+            if s.outcome in ("performed", "completed", "unconfirmed") and not (
+                s.opened_seen and s.open_min >= _CFG.min_airing_min
+            ):
+                broken.append(("outcome-without-airing", s.outcome, s.open_min))
+            # 17 (#25 review) success is never claimed without its evidence
+            if (
+                s.outcome == "completed"
+                and st.phase != PHASE_COOLDOWN
+                and (action == "open" or reason == "no_data")
+            ):
+                broken.append(("completed-without-evidence", action, reason))
             prev = (s.phase, s.emergency, s.prompts >= _cap(s))
             st = s
     assert not broken, broken[:5]

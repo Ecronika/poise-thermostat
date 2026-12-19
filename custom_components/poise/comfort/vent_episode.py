@@ -56,6 +56,9 @@ _LEVEL_RANK: Final[dict[str, int]] = {"ok": 0, "warn": 1, "alert": 2}
 OUTCOME_COMPLETED: Final = "completed"
 OUTCOME_PERFORMED: Final = "performed"
 OUTCOME_ABORTED: Final = "aborted"
+# Aired (observed, long enough), but whether the load remains is not known —
+# the data dropped out, or the reason vanished only on the closing tick.
+OUTCOME_UNCONFIRMED: Final = "unconfirmed"
 
 
 def reason_class(reason: str) -> str:
@@ -273,6 +276,9 @@ class EpisodeState:
     open_level: str = "ok"
     # #15 E: minutes the carrying reason has been absent (dip/gap hold).
     gone_min: float = 0.0
+    # #15 E review: minutes a window was OBSERVED open in this episode — the
+    # evidence of an airing, independent of the phase it happened in.
+    open_min: float = 0.0
     # #15 E: how the last episode ended; set with the cooldown, cleared on idle.
     outcome: str = ""
 
@@ -488,7 +494,7 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         wants_open and reason != "mold_risk"
     )
     if openish:
-        st = replace(st, opened_seen=True)
+        st = replace(st, opened_seen=True, open_min=st.open_min + step)
     if st.phase != PHASE_IDLE and (is_protection(reason) or st.emergency):
         st = replace(st, protected=True)
     live = st.phase in (PHASE_REQUESTED, PHASE_VENTILATING, PHASE_STOP_REQUESTED)
@@ -545,6 +551,7 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             pending_reason="",
             open_level=level if wants_open else "ok",
             gone_min=0.0,
+            open_min=0.0,
             outcome="",
             **kw,
         )
@@ -608,6 +615,38 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         if s.gone_min >= limit:
             return None
         return out(s, "open", s.reason, s.level)
+
+    def closed_by_hand(s: EpisodeState) -> EpisodeResult:
+        """#15 E review: a MEASURED close ends the episode — what it claims
+        depends on the evidence. No observed, long-enough opening is no
+        airing: the request stands if its reason does, otherwise it is simply
+        withdrawn. An airing with the load back is ``performed``; with the
+        reason gone beyond a dip ``completed``; anything it cannot tell
+        (no data, a reason that vanished only on the closing tick) is
+        ``unconfirmed`` — it rests like an airing but claims no success."""
+        if s.emergency:
+            return quiet(settle(s, "emergency", "", OUTCOME_ABORTED))
+        aired = s.opened_seen and s.open_min >= cfg.min_airing_min
+        if not aired:
+            if wants_open:
+                s = _enter(
+                    s,
+                    PHASE_REQUESTED,
+                    reason=reason,
+                    owner=reason,
+                    level=level,
+                    prompts=1,
+                )
+                return out(s, "open", reason, level)
+            return quiet(
+                _enter(s, PHASE_IDLE, reason="", owner="", level="ok", prompts=0)
+            )
+        scope = reason_class(s.owner)
+        if wants_open:
+            return quiet(settle(s, "performed", scope, OUTCOME_PERFORMED))
+        if reason == "no_data" or s.phase == PHASE_VENTILATING:
+            return quiet(settle(s, "performed", scope, OUTCOME_UNCONFIRMED))
+        return quiet(settle(s, "regular", scope, OUTCOME_COMPLETED))
 
     # --- COOLDOWN: the quiet time after an episode ---------------------------
     if st.phase == PHASE_COOLDOWN:
@@ -721,6 +760,19 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
                     stop(st, why=reason, emergency=protection_abort, lv=level)
                 )
                 return out(st, "close", reason, level, prompt=due)
+            held = hold(st)
+            if held is not None:
+                # #15 E review: opened on our request during a dip or a data
+                # gap — the airing goes on under the held reason; a real
+                # protection close (``action == "close"``) has priority above.
+                st = _enter(
+                    held.state,
+                    PHASE_VENTILATING,
+                    entry_inferred=inferred_open,
+                    prompts=0,
+                    gone_min=held.state.gone_min,
+                )
+                return out(st, "open", st.reason, st.level)
             # Opened, and the cause is already gone: we KNOW a window was
             # opened on our advice, so the episode gets its explicit end.
             st, due = ask(stop(st, why=REASON_AIRING_DONE, emergency=False, lv="ok"))
@@ -759,18 +811,7 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
     # --- VENTILATING: the window is open and a reason still holds ------------
     if st.phase == PHASE_VENTILATING:
         if closedish:
-            if wants_open and st.phase_min < cfg.min_airing_min:
-                # #15 E: a few seconds open is no airing — the request stands
-                # (its opening prompt already rang, the reminder clock restarts).
-                st = _enter(st, PHASE_REQUESTED, reason=reason, owner=reason, prompts=1)
-                return out(st, "open", reason, level)
-            # Shut by hand. With its reason still valid the airing was
-            # PERFORMED and the load remains (long rest); without, COMPLETED.
-            if wants_open:
-                st = settle(st, "performed", reason_class(st.owner), OUTCOME_PERFORMED)
-            else:
-                st = settle(st, "regular", reason_class(st.owner), OUTCOME_COMPLETED)
-            return quiet(st)
+            return closed_by_hand(st)
         if not wants_open:
             held = hold(st)
             if held is not None:
@@ -795,16 +836,9 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
 
     # --- STOP_REQUESTED: please close ---------------------------------------
     if closedish:
-        # A goal reached normally rests ITS OWN reason; an aborted or an
-        # unconfirmed one earns the blanket quiet time.
-        emergency = st.emergency
-        if emergency:
-            st = settle(st, "emergency", "", OUTCOME_ABORTED)
-        elif wants_open:  # the reason is back at the close: load remains
-            st = settle(st, "performed", reason_class(st.owner), OUTCOME_PERFORMED)
-        else:
-            st = settle(st, "regular", reason_class(st.owner), OUTCOME_COMPLETED)
-        return quiet(st)
+        # A goal reached normally rests ITS OWN class; an aborted one earns
+        # the blanket quiet time; the evidence decides the claim (#15 E).
+        return closed_by_hand(st)
     if wants_open and not st.emergency:
         # A new valid opening reason cancels an ordinary stop request — but
         # only where a window was actually seen open. Without that evidence
