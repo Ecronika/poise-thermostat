@@ -634,7 +634,8 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         ``unconfirmed`` — it rests like an airing but claims no success."""
         if s.emergency:
             return quiet(settle(s, "emergency", "", OUTCOME_ABORTED))
-        aired = s.opened_seen and s.open_min >= cfg.min_airing_min
+        # 1e-9: summed real-time steps land a hair under an exact 2 min
+        aired = s.opened_seen and s.open_min >= cfg.min_airing_min - 1e-9
         if not aired:
             if wants_open:
                 s = _enter(

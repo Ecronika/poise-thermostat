@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from custom_components.poise.comfort.vent_episode import (
     IDLE_ALL_GOOD,
     IDLE_COOLDOWN,
@@ -1437,3 +1439,16 @@ def test_e14_another_class_at_the_close_is_no_performed_airing() -> None:
         r.state, action="open", reason="heat_out", level="ok", window=WINDOW_CLOSED
     )
     assert (shut.outcome, shut.state.cooldown_scope) == ("unconfirmed", "moisture")
+
+
+@pytest.mark.parametrize("seconds", [5, 10, 12, 15, 20, 30])
+def test_exactly_two_minutes_open_is_an_airing_at_any_tick(seconds: int) -> None:
+    """#25 review: 120 s summed from real ticks lands a hair under 2.0 for
+    some tick lengths; the edge uses the same 1e-9 tolerance as the dose."""
+    dt = seconds / 60.0
+    r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.1)
+    for _ in range(120 // seconds - 1):
+        r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=dt)
+    r = _live(r.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=dt)
+    assert abs(r.state.open_min - 2.0) < 1e-9
+    assert r.outcome == "performed"

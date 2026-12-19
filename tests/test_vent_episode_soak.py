@@ -245,7 +245,7 @@ def test_state_space_soak_holds_every_invariant() -> None:
             # 16 (#25 review) an airing outcome needs an observed, long
             # enough opening
             if s.outcome in ("performed", "completed", "unconfirmed") and not (
-                s.opened_seen and s.open_min >= _CFG.min_airing_min
+                s.opened_seen and s.open_min >= _CFG.min_airing_min - 1e-9
             ):
                 broken.append(("outcome-without-airing", s.outcome, s.open_min))
             # 17 (#25 review) success is never claimed without its evidence
