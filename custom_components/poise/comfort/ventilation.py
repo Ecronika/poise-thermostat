@@ -17,6 +17,7 @@ later increment; the B.5 emission edge (``AdviceEmission`` /
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 # Working values (implementation plan §5; all published with the advice).
@@ -101,6 +102,35 @@ class VentilationAdvice:
         return self.action == "open"
 
 
+@dataclass(frozen=True, slots=True)
+class VentilationEvaluation:
+    """Every verdict the table holds this tick (#15 C, ADR-0074 step 2).
+
+    ``verdicts`` are all valid open/close/discourage verdicts in the table's
+    precedence order; ``idle`` is what stands when none is valid.
+    """
+
+    verdicts: tuple[VentilationAdvice, ...]
+    idle: VentilationAdvice
+
+    @property
+    def open_reasons(self) -> tuple[str, ...]:
+        return tuple(v.reason for v in self.verdicts if v.action == "open")
+
+    @property
+    def hard_close(self) -> str | None:
+        """The first protective close (``mold_guard``/``thermal_floor``)."""
+        return next((v.reason for v in self.verdicts if v.reason in _HARD_CLOSE), None)
+
+    @property
+    def soft_veto(self) -> str | None:
+        """``too_dry`` when it holds (close if open, else discourage)."""
+        return next((v.reason for v in self.verdicts if v.reason == "too_dry"), None)
+
+
+_HARD_CLOSE: frozenset[str] = frozenset({"mold_guard", "thermal_floor"})
+
+
 def ewma_step(prev: float | None, x: float, dt_min: float, tau_min: float) -> float:
     """Time-aware exponential moving average step (surface-RH mean fold).
 
@@ -142,7 +172,7 @@ def advance_surface_mean(
     return ewma_step(prev, surface_pct, dt_min, tau_min), now_s
 
 
-def ventilation_advise(
+def evaluate_ventilation(
     *,
     w_in_gm3: float | None,
     w_out_gm3: float | None,
@@ -170,8 +200,13 @@ def ventilation_advise(
     critical_rh_pct: float | None = None,
     cool_edge_protected: bool = False,
     surface_needs_warmer: bool = False,
-) -> VentilationAdvice:
+) -> VentilationEvaluation:
     """Decision table B.2 of the design, precedence top-down.
+
+    #15 C (ADR-0074 step 2): every rule is evaluated and every valid verdict
+    collected in that precedence order; ``ventilation_advise`` resolves them
+    to the one legacy winner. The predicates have no side effects, so
+    evaluating past the winner changes nothing about it.
 
     Building protection (mould, rule 1) and the dryness veto (rule 2) are
     never occupancy-gated; the comfort reasons (moisture, CO2 — rules 3/4)
@@ -223,6 +258,7 @@ def ventilation_advise(
     tick regardless of the dose — while guard 5, which vetoes a REAL comfort
     decision, keeps reading the enforced floor.
     """
+    found: list[VentilationAdvice] = []
     # N4: the data gate is PER RULE, not global. Until v0.194.1 a missing
     # indoor or outdoor humidity returned ``no_data`` here and took the
     # building-protection rules with it — including rule 1b, whose own comment
@@ -266,7 +302,7 @@ def ventilation_advise(
         and outside_drier
     ):
         level = "alert" if (mold_floor_binding or mold_capped) else "warn"
-        return VentilationAdvice("open", "mold_risk", level, _d)
+        found.append(VentilationAdvice("open", "mold_risk", level, _d))
     # Rule 1b (N2) — mould GUARD: close the window before the fabric pays.
     # Below rule 1 (drier outside air plus an acute 48-h mean still argues for
     # airing) but above everything else, including the dryness veto, which
@@ -423,7 +459,7 @@ def ventilation_advise(
         # comment above always claimed. N6 does not change that: without the
         # outdoor humidity no moisture rule can have advised opening, so no
         # episode is running and the rule still speaks.
-        return VentilationAdvice("close", "mold_guard", "warn", _d)
+        found.append(VentilationAdvice("close", "mold_guard", "warn", _d))
     # Rule 2 — dryness veto (never gated): venting a dry room against drier
     # outside air over-dries it further.
     # N4: with the window ALREADY open, "better not open" is the wrong verb —
@@ -439,14 +475,16 @@ def ventilation_advise(
         rh_pct is not None and rh_pct <= cfg.dry_warn_rh_pct
     )
     if too_dry and outside_drier:
-        return VentilationAdvice(
-            "close" if window_open else "discourage", "too_dry", "warn", _d
+        found.append(
+            VentilationAdvice(
+                "close" if window_open else "discourage", "too_dry", "warn", _d
+            )
         )
     # Rule 5a — thermal floor (never gated, BEFORE the comfort rules): the
     # room heating against the open window at the mould/frost floor must win
     # over any comfort reason to keep venting.
     if window_open and room_at_thermal_floor:
-        return VentilationAdvice("close", "thermal_floor", "warn", _d)
+        found.append(VentilationAdvice("close", "thermal_floor", "warn", _d))
     # Rule 2b (N7) — moisture removal as BUILDING PROTECTION, never gated.
     # Predicate computed above rule 1b, because the guard's stand-down defers
     # to it. Placed HERE, below the guard and below the thermal floor, and
@@ -467,7 +505,7 @@ def ventilation_advise(
     # 5.1 g/m³ to gain, empty for seven hours — had every moisture condition
     # met and was silent only because rule 3 is occupancy-gated.
     if protect_reason_valid:
-        return VentilationAdvice("open", "moisture_protect", "warn", _d)
+        found.append(VentilationAdvice("open", "moisture_protect", "warn", _d))
     # Rule 2b-close (N7) — the episode this axis started must end explicitly.
     # Without it a protection airing that reaches its goal while the outside
     # air is still much drier falls through to ``no_gain`` and leaves the
@@ -483,7 +521,7 @@ def ventilation_advise(
         and have_moisture
         and not moisture_reason_valid
     ):
-        return VentilationAdvice("close", "target_reached", "ok", _d)
+        found.append(VentilationAdvice("close", "target_reached", "ok", _d))
     # Rule 3t — free-cooling (heat_out): capability-gated (window-only zones),
     # asymmetric dT hysteresis, muggy-outside veto. Not occupancy-gated.
     free_cool_zone = not cool_capable and not fan_capable
@@ -546,29 +584,48 @@ def ventilation_advise(
         <= room_c - (cfg.heat_out_dt_off_k if prev_heat_out else cfg.heat_out_dt_on_k)
         and delta >= -cfg.heat_out_humid_guard_gm3
     ):
-        return VentilationAdvice("open", "heat_out", "ok", _d)
+        found.append(VentilationAdvice("open", "heat_out", "ok", _d))
     # Rules 3/4 — comfort, occupancy-gated. Asymmetric hysteresis on delta.
     # The predicate itself is ``moisture_reason_valid``, computed above rule 1b
     # because the mould guard's stand-down defers to exactly this reason (N6b).
     if moisture_reason_valid:
-        return VentilationAdvice("open", "moisture_out", "ok", _d)
+        found.append(VentilationAdvice("open", "moisture_out", "ok", _d))
     # N4: CO2 needs no humidity at all — one of the rules the global gate used
     # to swallow. Still inert until the ADR-0049 backend lands.
     if occupied and co2_ppm is not None and co2_ppm >= cfg.co2_ppm:
-        return VentilationAdvice("open", "co2", "ok", _d)
+        found.append(VentilationAdvice("open", "co2", "ok", _d))
     # Rule 3t close — the free-cooling episode ends (edge gone, room in band,
     # or outside turned muggy) while the window is still open. AFTER rules
     # 3/4 on purpose: a still-valid moisture/CO2 reason keeps the window open.
     if window_open and prev_heat_out:
-        return VentilationAdvice("close", "cooled_off", "ok", _d)
+        found.append(VentilationAdvice("close", "cooled_off", "ok", _d))
     # Rule 5b — close: the cause is gone (event-driven, not a timer).
     if window_open and delta is not None and delta < cfg.delta_off_gm3:
-        return VentilationAdvice("close", "target_reached", "ok", _d)
+        found.append(VentilationAdvice("close", "target_reached", "ok", _d))
     # N4: ``no_data`` survives as the honest token for "the moisture axis had
     # nothing to say"; ``no_gain`` still means "it had, and the answer is no".
-    return VentilationAdvice(
+    idle = VentilationAdvice(
         "idle", "no_gain" if have_moisture else "no_data", "ok", _d
     )
+    return VentilationEvaluation(tuple(found), idle)
+
+
+def resolve_legacy(evaluation: VentilationEvaluation) -> VentilationAdvice:
+    """The single winner the table published until #15 C: the first verdict."""
+    return evaluation.verdicts[0] if evaluation.verdicts else evaluation.idle
+
+
+def _resolved[**P](
+    evaluate: Callable[P, VentilationEvaluation],
+) -> Callable[P, VentilationAdvice]:
+    def advise(*args: P.args, **kwargs: P.kwargs) -> VentilationAdvice:
+        return resolve_legacy(evaluate(*args, **kwargs))
+
+    return advise
+
+
+# Same signature as ``evaluate_ventilation``, resolved to the one verdict.
+ventilation_advise = _resolved(evaluate_ventilation)
 
 
 # --- B.5 emission edge (ADR-0066): pure decision, delivery stays in glue ----
