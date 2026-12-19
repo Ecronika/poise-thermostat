@@ -39,6 +39,28 @@ PROTECTION_OPEN: Final[tuple[str, ...]] = ("mold_risk", "moisture_protect")
 # for the rule table, not for this module (§"offen").
 PROTECTION_CLOSE: Final[tuple[str, ...]] = ("mold_guard", "thermal_floor")
 COMFORT_OPEN: Final[tuple[str, ...]] = ("moisture_out", "co2", "heat_out")
+# #15 E: a cooldown rests the CLASS of the need it ended, not one token — a
+# reason change inside the moisture class (``mold_risk`` -> ``moisture_out``)
+# is no new need, an independent CO2 or heat demand is.
+_REASON_CLASS: Final[dict[str, str]] = {
+    "moisture_out": "moisture",
+    "moisture_protect": "moisture",
+    "mold_risk": "moisture",
+    "heat_out": "heat",
+    "co2": "co2",
+}
+_LEVEL_RANK: Final[dict[str, int]] = {"ok": 0, "warn": 1, "alert": 2}
+
+# How an episode ended (#15 E). ``completed``: its reason is gone; ``performed``:
+# aired, the load remains; ``aborted``: a protection limit stopped it.
+OUTCOME_COMPLETED: Final = "completed"
+OUTCOME_PERFORMED: Final = "performed"
+OUTCOME_ABORTED: Final = "aborted"
+
+
+def reason_class(reason: str) -> str:
+    return _REASON_CLASS.get(reason, reason)
+
 
 # The one token this module owns. Every other reason it publishes comes from
 # the rule table verbatim; this one says something the table cannot: "the
@@ -115,9 +137,19 @@ DEFAULT_MAX_PROMPTS_PER_EPISODE_PROTECTION: int = 10
 # Beyond this a window reading is treated as unobservable rather than current.
 DEFAULT_WINDOW_STALE_AFTER_MIN: float = 30.0
 DEFAULT_COOLDOWN_MIN: float = 10.0
-DEFAULT_COOLDOWN_MANUAL_MIN: float = 10.0
 DEFAULT_COOLDOWN_EXPIRED_MIN: float = 20.0
 DEFAULT_COOLDOWN_EMERGENCY_MIN: float = 45.0
+# #15 E (Rev. 9): an airing that was PERFORMED while its reason still holds
+# rests for the time the field data needed to bring the room RH back to where
+# it started (~2 h); protection included — the hardest buildings would
+# otherwise be re-prompted the moment the window shuts.
+DEFAULT_COOLDOWN_PERFORMED_MIN: float = 120.0
+# A window open for less than this is not an airing: the request stands.
+DEFAULT_MIN_AIRING_MIN: float = 2.0
+# A reason that drops out for a moment does not end its episode: a dip is
+# held this long, a measurement gap (``no_data``) this long.
+DEFAULT_END_GRACE_MIN: float = 5.0
+DEFAULT_GAP_HOLD_MIN: float = 30.0
 # How long an UNOBSERVABLE stop request is held before it times out. Not a
 # hazard timer and not an all-clear: with no contact the rule table cannot
 # report a hazard at all (see ``resolver_quiet``), so this is the admission
@@ -138,9 +170,12 @@ class EpisodeConfig:
     max_prompts_per_episode_protection: int = DEFAULT_MAX_PROMPTS_PER_EPISODE_PROTECTION
     window_stale_after_min: float = DEFAULT_WINDOW_STALE_AFTER_MIN
     cooldown_min: float = DEFAULT_COOLDOWN_MIN
-    cooldown_manual_min: float = DEFAULT_COOLDOWN_MANUAL_MIN
     cooldown_expired_min: float = DEFAULT_COOLDOWN_EXPIRED_MIN
     cooldown_emergency_min: float = DEFAULT_COOLDOWN_EMERGENCY_MIN
+    cooldown_performed_min: float = DEFAULT_COOLDOWN_PERFORMED_MIN
+    min_airing_min: float = DEFAULT_MIN_AIRING_MIN
+    end_grace_min: float = DEFAULT_END_GRACE_MIN
+    gap_hold_min: float = DEFAULT_GAP_HOLD_MIN
     unknown_stop_release_min: float = DEFAULT_UNKNOWN_STOP_RELEASE_MIN
     max_tick_min: float = DEFAULT_MAX_TICK_MIN
 
@@ -233,6 +268,13 @@ class EpisodeState:
     # gap and the machine looks like it forgot. Only ever set while the phase
     # is COOLDOWN; it is a note about the quiet time, not an episode memory.
     pending_reason: str = ""
+    # #15 E: the highest level an OPEN reason reached in this episode — what a
+    # cooldown measures an escalation against (a token change is none).
+    open_level: str = "ok"
+    # #15 E: minutes the carrying reason has been absent (dip/gap hold).
+    gone_min: float = 0.0
+    # #15 E: how the last episode ended; set with the cooldown, cleared on idle.
+    outcome: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,6 +301,7 @@ class EpisodeResult:
     # once the quiet time is over. It explains an ``idle/cooldown`` that the
     # user would otherwise read as "Poise dropped it".
     pending_reason: str = ""
+    outcome: str = ""  # #15 E: see ``EpisodeState.outcome``
 
 
 def is_protection(reason: str) -> bool:
@@ -335,8 +378,8 @@ def _cooldown_len(cfg: EpisodeConfig, cause: str) -> float:
         return cfg.cooldown_emergency_min
     if cause == "expired":
         return cfg.cooldown_expired_min
-    if cause == "manual":
-        return cfg.cooldown_manual_min
+    if cause == "performed":
+        return cfg.cooldown_performed_min
     return cfg.cooldown_min
 
 
@@ -448,6 +491,15 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         st = replace(st, opened_seen=True)
     if st.phase != PHASE_IDLE and (is_protection(reason) or st.emergency):
         st = replace(st, protected=True)
+    live = st.phase in (PHASE_REQUESTED, PHASE_VENTILATING, PHASE_STOP_REQUESTED)
+    if (
+        wants_open
+        and live
+        and _LEVEL_RANK.get(level, 0) > _LEVEL_RANK.get(st.open_level, 0)
+    ):
+        st = replace(st, open_level=level)
+    if wants_open or action == "close":
+        st = replace(st, gone_min=0.0)
 
     def out(
         s: EpisodeState, a: str, r: str, lv: str, prompt: bool = False
@@ -464,7 +516,9 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
                     outside_drier=outside_drier,
                 )
             )
-        return EpisodeResult(s, a, r, lv, prompt, cause, seen, s.pending_reason)
+        return EpisodeResult(
+            s, a, r, lv, prompt, cause, seen, s.pending_reason, s.outcome
+        )
 
     def quiet(s: EpisodeState) -> EpisodeResult:
         """Publish the resolver's own non-episode verdict, verbatim.
@@ -489,6 +543,9 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             protected=is_protection(reason),
             opened_seen=openish,
             pending_reason="",
+            open_level=level if wants_open else "ok",
+            gone_min=0.0,
+            outcome="",
             **kw,
         )
 
@@ -517,7 +574,9 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             entry_inferred=inferred_open,
         )
 
-    def settle(s: EpisodeState, cause: str, scope: str) -> EpisodeState:
+    def settle(
+        s: EpisodeState, cause: str, scope: str, outcome: str = ""
+    ) -> EpisodeState:
         """End the episode into the quiet time — carrying what is left over.
 
         An episode ends for its own reasons (the window was shut by hand, the
@@ -534,11 +593,32 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             cooldown_for_min=_cooldown_len(cfg, cause),
             cooldown_scope=scope,
             pending_reason=reason if wants_open else "",
+            outcome=outcome,
+            gone_min=0.0,
         )
+
+    def hold(s: EpisodeState) -> EpisodeResult | None:
+        """#15 E: a carrying reason that drops out for a moment (a dip) or
+        loses its data (a gap) does not end the episode yet — the phase and
+        its published advice stand, silently, for the grace time."""
+        if action != "idle":
+            return None
+        limit = cfg.gap_hold_min if reason == "no_data" else cfg.end_grace_min
+        s = replace(s, gone_min=s.gone_min + step)
+        if s.gone_min >= limit:
+            return None
+        return out(s, "open", s.reason, s.level)
 
     # --- COOLDOWN: the quiet time after an episode ---------------------------
     if st.phase == PHASE_COOLDOWN:
-        scope_free = bool(st.cooldown_scope) and reason != st.cooldown_scope
+        # #15 E (Rev. 9): the quiet time rests the CLASS of the need it ended,
+        # protection included; only an independent class, a real escalation
+        # (a higher level than the episode's opening reasons reached) or a
+        # protection close cut it short — never a token change.
+        scope_free = bool(st.cooldown_scope) and (
+            reason_class(reason) != st.cooldown_scope
+        )
+        escalation = _LEVEL_RANK.get(level, 0) > _LEVEL_RANK.get(st.open_level, 0)
         # Remembered, not preserved: the note tracks the resolver instead of
         # outliving it. Announcing a demand that has since been met would be
         # the one failure mode this field can produce, and it is the same
@@ -546,7 +626,7 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         # the physics, this module owns only what it MEANS right now.
         st = replace(st, pending_reason=reason if wants_open else "")
         if (
-            (wants_open and reason in PROTECTION_OPEN)
+            (wants_open and escalation)
             or protection_abort
             or (wants_open and scope_free)
             or st.phase_min >= st.cooldown_for_min
@@ -564,6 +644,8 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
                 cooldown_scope="",
                 cooldown_for_min=0.0,
                 pending_reason="",
+                open_level="ok",
+                outcome="",
             )
         elif action == "close":
             # Consistent with the rule the whole module runs on: a cooldown is
@@ -644,6 +726,9 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             st, due = ask(stop(st, why=REASON_AIRING_DONE, emergency=False, lv="ok"))
             return out(st, "close", REASON_AIRING_DONE, "ok", prompt=due)
         if not wants_open:
+            held = hold(st)
+            if held is not None:
+                return held
             # The cause is gone. Whether that ends the story depends on what
             # we KNOW about the window, and only one answer is safe to end
             # silently: a measured "shut".
@@ -674,8 +759,22 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
     # --- VENTILATING: the window is open and a reason still holds ------------
     if st.phase == PHASE_VENTILATING:
         if closedish:
-            st = settle(st, "manual", "")
+            if wants_open and st.phase_min < cfg.min_airing_min:
+                # #15 E: a few seconds open is no airing — the request stands
+                # (its opening prompt already rang, the reminder clock restarts).
+                st = _enter(st, PHASE_REQUESTED, reason=reason, owner=reason, prompts=1)
+                return out(st, "open", reason, level)
+            # Shut by hand. With its reason still valid the airing was
+            # PERFORMED and the load remains (long rest); without, COMPLETED.
+            if wants_open:
+                st = settle(st, "performed", reason_class(st.owner), OUTCOME_PERFORMED)
+            else:
+                st = settle(st, "regular", reason_class(st.owner), OUTCOME_COMPLETED)
             return quiet(st)
+        if not wants_open:
+            held = hold(st)
+            if held is not None:
+                return held
         if wants_open:
             # Reasons may change inside one episode (humidity spent, CO2 still
             # high): the episode continues under the new reason.
@@ -699,11 +798,12 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
         # A goal reached normally rests ITS OWN reason; an aborted or an
         # unconfirmed one earns the blanket quiet time.
         emergency = st.emergency
-        st = settle(
-            st,
-            "emergency" if emergency else "regular",
-            "" if emergency else st.owner,
-        )
+        if emergency:
+            st = settle(st, "emergency", "", OUTCOME_ABORTED)
+        elif wants_open:  # the reason is back at the close: load remains
+            st = settle(st, "performed", reason_class(st.owner), OUTCOME_PERFORMED)
+        else:
+            st = settle(st, "regular", reason_class(st.owner), OUTCOME_COMPLETED)
         return quiet(st)
     if wants_open and not st.emergency:
         # A new valid opening reason cancels an ordinary stop request — but

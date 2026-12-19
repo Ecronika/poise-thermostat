@@ -32,6 +32,9 @@ from custom_components.poise.comfort.vent_episode import (
 from custom_components.poise.comfort.ventilation import ventilation_advise
 
 _CFG = EpisodeConfig()
+# The transition tests pin the table itself; the #15 E grace times (dip/gap
+# hold, minimum airing) are switched off here and pinned by their own tests.
+_TABLE = EpisodeConfig(end_grace_min=0.0, gap_hold_min=0.0, min_airing_min=0.0)
 
 
 def _step(state: EpisodeState, **kw: object) -> EpisodeResult:
@@ -41,6 +44,7 @@ def _step(state: EpisodeState, **kw: object) -> EpisodeResult:
         "level": "ok",
         "window": WINDOW_CLOSED,
         "dt_min": 1.0,
+        "cfg": _TABLE,
     }
     base.update(kw)
     return episode_step(state, **base)  # type: ignore[arg-type]
@@ -153,13 +157,17 @@ def test_the_reason_may_change_inside_one_episode() -> None:
 
 
 def test_manual_close_ends_the_episode_early() -> None:
+    # Updated deliberately (#15 E, Rev. 9): shut by hand while its reason
+    # still holds is a PERFORMED airing — the load remains, so the class of
+    # the need rests for the long cooldown instead of a blanket 10 min.
     s = EpisodeState(
         phase=PHASE_VENTILATING, reason="moisture_out", owner="moisture_out"
     )
     r = _step(s, action="open", reason="moisture_out", level="ok", window=WINDOW_CLOSED)
     assert r.state.phase == PHASE_COOLDOWN
-    assert r.state.cooldown_for_min == _CFG.cooldown_manual_min
-    assert r.state.cooldown_scope == ""  # an abort quiets everything
+    assert r.state.cooldown_for_min == _CFG.cooldown_performed_min
+    assert r.state.cooldown_scope == "moisture"
+    assert r.outcome == "performed"
 
 
 # --- v2a: a new opening reason cancels an ordinary stop ----------------------
@@ -538,7 +546,9 @@ def test_a_reached_goal_only_rests_its_own_reason() -> None:
         phase=PHASE_STOP_REQUESTED, reason="target_reached", owner="moisture_out"
     )
     r = _step(s, action="idle", reason="no_gain", level="ok", window=WINDOW_CLOSED)
-    assert (r.state.phase, r.state.cooldown_scope) == (PHASE_COOLDOWN, "moisture_out")
+    # #15 E: the scope is the reason's CLASS — a token change is no new need
+    assert (r.state.phase, r.state.cooldown_scope) == (PHASE_COOLDOWN, "moisture")
+    assert r.outcome == "completed"
     same = _step(r.state, action="open", reason="moisture_out", level="ok")
     assert same.state.phase == PHASE_COOLDOWN  # its own reason waits
     other = _step(r.state, action="open", reason="co2", level="ok")
@@ -820,14 +830,16 @@ def test_unknown_is_not_an_inference_and_does_not_stick() -> None:
     assert r.state.entry_inferred
     r = _step(r.state, action="open", reason="co2", level="ok", window=WINDOW_CLOSED)
     assert not r.state.entry_inferred
-    r = _step(
-        r.state,
-        action="idle",
-        reason="no_gain",
-        level="ok",
-        window=WINDOW_CLOSED,
-        dt_min=99.0,
-    )
+    for _ in range(int(_CFG.cooldown_performed_min // _CFG.max_tick_min)):
+        # #15 E: a performed airing rests long (ticks are capped at 10 min)
+        r = _step(
+            r.state,
+            action="idle",
+            reason="no_gain",
+            level="ok",
+            window=WINDOW_CLOSED,
+            dt_min=_CFG.max_tick_min,
+        )
     assert (r.state.phase, r.state.entry_inferred) == (PHASE_IDLE, False)
 
 
@@ -1132,13 +1144,16 @@ def test_a_hand_closed_window_does_not_erase_the_demand_left_behind() -> None:
     assert shut.pending_reason == "co2"
     # ... and the note dies with the quiet time, because the demand itself is
     # then advised again rather than remembered.
-    back = _step(
-        shut.state,
-        action="open",
-        reason="co2",
-        level="ok",
-        dt_min=_CFG.cooldown_manual_min,
-    )
+    back = shut
+    for _ in range(int(_CFG.cooldown_performed_min // _CFG.max_tick_min)):
+        # #15 E: performed -> long rest (ticks are capped at 10 min)
+        back = _step(
+            back.state,
+            action="open",
+            reason="co2",
+            level="ok",
+            dt_min=_CFG.max_tick_min,
+        )
     assert (back.state.phase, back.action) == (PHASE_REQUESTED, "open")
     assert back.pending_reason == ""
 
@@ -1146,18 +1161,14 @@ def test_a_hand_closed_window_does_not_erase_the_demand_left_behind() -> None:
 def test_the_remembered_reason_follows_the_resolver_not_the_clock() -> None:
     """A note that outlived its cause would advise airing for air that is
     already fine — the one failure mode this field can produce."""
-    shut = _step(
-        _step(
-            EpisodeState(), action="open", reason="co2", level="ok", window=WINDOW_OPEN
-        ).state,
-        action="open",
-        reason="co2",
-        level="ok",
-    )
+    # #15 E: within the rested class a token change keeps the cooldown, and
+    # the note follows the resolver to the new token.
+    protect = {"action": "open", "reason": "moisture_protect", "level": "warn"}
+    shut = _step(_step(EpisodeState(), **protect, window=WINDOW_OPEN).state, **protect)
     gone = _step(shut.state, action="idle", reason="no_gain", level="ok")
     assert (gone.state.phase, gone.pending_reason) == (PHASE_COOLDOWN, "")
-    moved = _step(gone.state, action="open", reason="heat_out", level="ok")
-    assert (moved.state.phase, moved.pending_reason) == (PHASE_COOLDOWN, "heat_out")
+    moved = _step(gone.state, action="open", reason="mold_risk", level="warn")
+    assert (moved.state.phase, moved.pending_reason) == (PHASE_COOLDOWN, "mold_risk")
 
 
 def test_an_episode_that_ended_on_its_goal_remembers_nothing() -> None:
@@ -1178,3 +1189,94 @@ def test_an_episode_that_ended_on_its_goal_remembers_nothing() -> None:
     assert stopping.state.phase == PHASE_STOP_REQUESTED
     done = _step(stopping.state, action="close", reason="target_reached", level="ok")
     assert (done.state.phase, done.pending_reason) == (PHASE_COOLDOWN, "")
+
+
+# --- #15 E (ADR-0074 Rev. 9): completion, cooldown, noise ----------------------
+
+
+def _live(state: EpisodeState, **kw: object) -> EpisodeResult:
+    """One tick with the real grace times (``_step`` switches them off)."""
+    return _step(state, cfg=_CFG, **kw)
+
+
+_PROTECT = {"action": "open", "reason": "moisture_protect", "level": "warn"}
+
+
+def _performed_protection() -> EpisodeResult:
+    airing = _live(EpisodeState(), **_PROTECT, window=WINDOW_OPEN, dt_min=5.0)
+    return _live(airing.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=5.0)
+
+
+def test_a_performed_protection_airing_rests_two_hours() -> None:
+    """#15 E: aired, load unchanged -> no immediate new prompt; the need
+    stays visible (``pending_reason``). Protection is no longer exempt."""
+    shut = _performed_protection()
+    assert (shut.state.phase, shut.outcome) == (PHASE_COOLDOWN, "performed")
+    assert shut.state.cooldown_for_min == 120.0
+    r = shut
+    for _ in range(11):  # 110 min of the same load: silent, still visible
+        r = _live(r.state, **_PROTECT, dt_min=10.0)
+        assert (r.action, r.prompt, r.pending_reason) == (
+            "idle",
+            False,
+            "moisture_protect",
+        )
+    r = _live(r.state, **_PROTECT, dt_min=10.0)
+    assert (r.state.phase, r.action, r.prompt) == (PHASE_REQUESTED, "open", True)
+
+
+def test_only_a_real_escalation_cuts_the_cooldown_short() -> None:
+    shut = _performed_protection()
+    token = _live(shut.state, action="open", reason="mold_risk", level="warn")
+    assert token.state.phase == PHASE_COOLDOWN  # warn -> warn: token change only
+    comfort = _live(shut.state, action="open", reason="moisture_out", level="ok")
+    assert comfort.state.phase == PHASE_COOLDOWN
+    up = _live(shut.state, action="open", reason="mold_risk", level="alert")
+    assert (up.state.phase, up.prompt) == (PHASE_REQUESTED, True)
+    close = _live(
+        shut.state,
+        action="close",
+        reason="mold_guard",
+        level="warn",
+        window=WINDOW_OPEN,
+    )
+    assert close.action == "close"  # a protection close shows at once
+    other = _live(shut.state, action="open", reason="co2", level="ok")
+    assert other.state.phase == PHASE_REQUESTED  # an independent need
+
+
+def test_a_dip_or_a_gap_does_not_end_a_running_airing() -> None:
+    airing = _live(EpisodeState(), **_PROTECT, window=WINDOW_OPEN)
+    dip = _live(airing.state, window=WINDOW_OPEN, dt_min=2.0)  # idle/no_gain
+    assert (dip.state.phase, dip.action, dip.prompt) == (
+        PHASE_VENTILATING,
+        "open",
+        False,
+    )
+    ended = _live(dip.state, window=WINDOW_OPEN, dt_min=4.0)  # 6 min > grace 5
+    assert (ended.state.phase, ended.reason) == (PHASE_STOP_REQUESTED, "airing_done")
+    gap = airing
+    for _ in range(5):  # 25 min without data: still the same airing
+        gap = _live(gap.state, reason="no_data", window=WINDOW_OPEN, dt_min=5.0)
+        assert (gap.state.phase, gap.action) == (PHASE_VENTILATING, "open")
+    back = _live(gap.state, **_PROTECT, window=WINDOW_OPEN)
+    assert back.state.gone_min == 0.0
+
+
+def test_a_few_seconds_open_is_no_airing() -> None:
+    asked = _live(EpisodeState(), **_PROTECT)
+    opened = _live(asked.state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.5)
+    shut = _live(opened.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=0.5)
+    assert (shut.state.phase, shut.action, shut.outcome) == (
+        PHASE_REQUESTED,
+        "open",
+        "",
+    )
+
+
+def test_an_unknown_window_never_completes_an_airing() -> None:
+    """#15 E: with no contact there is no observed close, so no outcome."""
+    r = _live(EpisodeState(), **_PROTECT, window=WINDOW_UNKNOWN)
+    for _ in range(30):
+        r = _live(r.state, window=WINDOW_UNKNOWN, dt_min=5.0)
+        assert r.outcome != "completed"
