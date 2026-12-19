@@ -629,7 +629,7 @@ export class PoiseCard extends LitElement implements LovelaceCard {
       const label = vent.reasonKey ? `${base} (${t(lang, vent.reasonKey)})` : base;
       chips.push(
         this._chip(
-          vent.labelKey === "vent_close"
+          vent.labelKey !== "vent_open"
             ? "mdi:window-closed-variant"
             : "mdi:weather-windy",
           label,

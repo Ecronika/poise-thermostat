@@ -250,7 +250,7 @@ export interface Lamp {
 // The advice carries text, not a measurand, so it is a chip and not a lamp.
 // Pure decision here, icon and markup in the renderer.
 export interface VentChip {
-  labelKey: "vent_open" | "vent_close";
+  labelKey: "vent_open" | "vent_close" | "vent_keep";
   reasonKey: string | null; // null = reason unknown to this card version
   alert: boolean;
 }
@@ -273,6 +273,9 @@ const VENT_OPEN_REASONS = [
 // all-clear, not a task. The mould guard is the exception (ADR-0066 N2) —
 // there the fabric is already over its limit and closing IS the action.
 const VENT_CLOSE_REASONS = ["mold_guard"];
+// #15 D: at the protection floor an opening reason becomes "keep closed" —
+// the risk stays visible, but airing would only cool the room further.
+const VENT_KEEP_REASONS = ["thermal_floor"];
 
 export function ventChip(
   action: unknown,
@@ -287,6 +290,9 @@ export function ventChip(
   }
   if (action === "close" && VENT_CLOSE_REASONS.includes(r)) {
     return { labelKey: "vent_close", reasonKey: `vent_${r}`, alert };
+  }
+  if (action === "discourage" && VENT_KEEP_REASONS.includes(r)) {
+    return { labelKey: "vent_keep", reasonKey: `vent_${r}`, alert };
   }
   return null;
 }

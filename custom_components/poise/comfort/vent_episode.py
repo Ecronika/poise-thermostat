@@ -297,8 +297,10 @@ def oracle_flags(state: EpisodeState) -> dict[str, bool]:
     owner = state.owner
     return {
         "prev_advice_active": running,
-        "prev_moisture_airing": running and owner in ("moisture_out", "mold_risk"),
-        "prev_moisture_protect": running and owner == "moisture_protect",
+        # #15 D: ``mold_risk`` is the escalated protection episode (same seam
+        # mapping as ``diagnostics/shadows``).
+        "prev_moisture_airing": running and owner == "moisture_out",
+        "prev_moisture_protect": running and owner in ("moisture_protect", "mold_risk"),
         "prev_heat_out": running and owner == "heat_out",
     }
 
