@@ -911,6 +911,7 @@ class PreparePhase:
                 co2=None,  # ADR-0049 §1 backend not built yet -> rule 4 inert
                 prev_vent_active=self._runtime.humidity.vent_comfort_latch,
                 prev_vent_reason=self._runtime.humidity.vent_reason,
+                prev_vent_blocked=self._runtime.humidity.vent_blocked,
                 t_forecast_day=diag_rt.clo_forecast_day,
                 room_profile=config.room_profile,
                 clo_offset=config.clo_offset,
@@ -931,6 +932,9 @@ class PreparePhase:
             )
             # Rule 3t dT hysteresis anchor (transient, restart -> dt_on again).
             self._runtime.humidity.vent_reason = str(band.get("vent_reason") or "")
+            self._runtime.humidity.vent_blocked = str(
+                band.get("vent_blocked_reason") or ""
+            )
             return band
         except Exception:  # noqa: BLE001 - must never break the tick
             if not self._runtime.diagnostics.climate_shadow_warned:

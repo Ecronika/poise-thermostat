@@ -166,6 +166,7 @@ PROXY_MAP: dict[str, tuple[str, str]] = {
 # name. Every entry needs a reason.
 POST_RELOCATION_FIELDS: dict[tuple[str, str], str] = {
     ("humidity", "vent_last_level"): "#15 B notification level edge (transient)",
+    ("humidity", "vent_blocked"): "#24 shown-risk hold anchor (transient)",
     ("humidity", "mould_mono"): "#18 dose time anchor (transient)",
     ("humidity", "rh_unavailable_since"): "humidity outage clock (transient)",
     ("humidity", "surface_rh_mono"): "#16 surface-mean time anchor (transient)",

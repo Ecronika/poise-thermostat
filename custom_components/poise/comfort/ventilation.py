@@ -213,6 +213,7 @@ def evaluate_ventilation(
     surface_needs_warmer: bool = False,
     mould_wet_hours: float = 0.0,
     mould_engaged: bool = False,
+    prev_protect_blocked: bool = False,
 ) -> VentilationEvaluation:
     """Decision table B.2 of the design, precedence top-down.
 
@@ -402,13 +403,15 @@ def evaluate_ventilation(
     protect_threshold = cfg.delta_off_gm3 if prev_moisture_protect else cfg.delta_on_gm3
     # The RISK, before the question whether airing may address it (#24 review:
     # an enforced floor holding the cooling edge must not hide it).
-    protect_risk = (
-        rh_pct is not None
-        and rh_max_safe_pct is not None
-        and rh_pct > rh_max_safe_pct
-        and delta is not None
-        and delta >= protect_threshold
+    over_line = (
+        rh_pct is not None and rh_max_safe_pct is not None and rh_pct > rh_max_safe_pct
     )
+    protect_risk = over_line and delta is not None and delta >= protect_threshold
+    # The SHOWN risk at the floor holds on its own latch too (#24 review): a
+    # held-back risk is no airing, so it lowers the line for the display only,
+    # never for an opening reason.
+    shown_threshold = cfg.delta_off_gm3 if prev_protect_blocked else protect_threshold
+    risk_shown = over_line and delta is not None and delta >= shown_threshold
     # An ENFORCED floor means the fabric is already being paid for with
     # heat; airing then works against the protection rather than for it.
     protect_reason_valid = protect_risk and not cool_edge_protected
@@ -609,7 +612,7 @@ def evaluate_ventilation(
     # at once (rule 5a), so with the window shut no opening reason is
     # prompted — the advice says "keep closed" and the reason stays visible.
     held = [v for v in found if v.action == "open"]
-    if protect_risk and not protect_reason_valid:
+    if risk_shown and not protect_reason_valid:
         held.insert(0, protection)  # the risk the enforced floor keeps from airing
     if room_at_thermal_floor and not window_open and held:
         urgent = any(v.level == "alert" for v in held)  # a capped floor stays urgent

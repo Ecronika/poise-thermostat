@@ -52,6 +52,7 @@ _BOOLS = (
     "prev_moisture_protect",
     "cool_edge_protected",
     "surface_needs_warmer",
+    "prev_protect_blocked",
 )
 _RANGES = {
     "w_in_gm3": (3.0, 20.0),
@@ -126,14 +127,15 @@ _OLD_CFG = VentConfig(surface_limit_pct=1e9)  # change 1: old rule 1 off
 
 
 def _legacy(x: dict[str, Any]) -> VentilationAdvice:
-    old = {k: v for k, v in x.items() if k not in ("mould_wet_hours", "mould_engaged")}
+    new_only = ("mould_wet_hours", "mould_engaged", "prev_protect_blocked")
+    old = {k: v for k, v in x.items() if k not in new_only}
     # the old table read its comfort hold from "any advice open"; the new one
     # from the comfort reason's own latch — same input, new source (seam)
     old["prev_advice_active"] = old.pop("prev_moisture_comfort")
     return legacy_ventilation_advise(**old, cfg=_OLD_CFG)
 
 
-def _protect_risk(x: dict[str, Any]) -> bool:
+def _protect_risk(x: dict[str, Any], *, shown: bool = False) -> bool:
     rh, limit, w_in, w_out = (
         x["rh_pct"],
         x["rh_max_safe_pct"],
@@ -142,7 +144,8 @@ def _protect_risk(x: dict[str, Any]) -> bool:
     )
     if rh is None or limit is None or w_in is None or w_out is None:
         return False
-    hold = _CFG.delta_off_gm3 if x["prev_moisture_protect"] else _CFG.delta_on_gm3
+    held = x["prev_moisture_protect"] or (shown and x.get("prev_protect_blocked"))
+    hold = _CFG.delta_off_gm3 if held else _CFG.delta_on_gm3
     return rh > limit and w_in - w_out >= hold
 
 
@@ -166,7 +169,11 @@ def _expected(x: dict[str, Any]) -> VentilationAdvice:
             "open", "mold_risk", "alert" if alert else "warn", old.delta_gm3
         )
     held = [old] if old.action == "open" else []
-    if x["cool_edge_protected"] and _protect_risk(x):  # #24 review: risk stays
+    protect_open = old.action == "open" and old.reason in (
+        "moisture_protect",
+        "mold_risk",
+    )
+    if _protect_risk(x, shown=True) and not protect_open:  # #24: risk stays shown
         held.insert(0, _protection(x, old.delta_gm3))
     floor_shut = x["room_at_thermal_floor"] and not x["window_open"]
     if held and old.action != "discourage" and floor_shut:
@@ -391,10 +398,11 @@ def test_escalation_refreshes_the_notification_without_an_event() -> None:
 def _sequence(*ticks: dict[str, Any]) -> list[tuple[str, str, str, str | None]]:
     """Run ticks through the table with the seam's feedback (shadows): the
     previous published reason and the comfort reason's own latch."""
-    prev, latch, out = "", False, []
+    prev, latch, blocked, out = "", False, None, []
     for over in ticks:
         x = _base(
             window_open=False,
+            prev_protect_blocked=blocked in ("moisture_protect", "mold_risk"),
             prev_moisture_protect=prev in ("moisture_protect", "mold_risk"),
             prev_moisture_airing=prev == "moisture_out",
             prev_heat_out=prev == "heat_out",
@@ -403,7 +411,7 @@ def _sequence(*ticks: dict[str, Any]) -> list[tuple[str, str, str, str | None]]:
         x.update(over)
         ev = evaluate_ventilation(**x)
         v = resolve(ev)
-        latch, prev = "moisture_out" in ev.open_reasons, v.reason
+        latch, prev, blocked = "moisture_out" in ev.open_reasons, v.reason, v.blocked
         out.append((v.action, v.reason, v.level, v.blocked))
     return out
 
@@ -521,3 +529,25 @@ def test_a_protected_cooling_edge_does_not_hide_the_risk() -> None:
         **_base(window_open=False, cool_edge_protected=True, **_PROTECT)
     )
     assert ev.open_reasons == ()  # N7/N9 unchanged: still no opening reason
+
+
+def test_a_blocked_risk_holds_on_its_own_line() -> None:
+    """Review of #24 (P3): at the floor the shown risk holds down to
+    delta_off over ticks instead of flickering around delta_on — and a
+    held-back risk lowers no line for a later opening reason."""
+    floor = {
+        **_PROTECT,
+        "room_at_thermal_floor": True,
+        "cool_edge_protected": True,
+        "mould_engaged": True,
+    }
+    w_in = _PROTECT["w_in_gm3"]
+    run = _sequence(*({**floor, "w_out_gm3": w_in - d} for d in (3.5, 2.8, 3.1, 2.9)))
+    assert {(r[0], r[1], r[3]) for r in run} == {
+        ("discourage", "thermal_floor", "mold_risk")
+    }
+    # the room leaves the floor (no protected edge): the risk may open again
+    # only from its own entry line, not from the display's hold line
+    warm = {**_PROTECT, "mould_engaged": True, "w_out_gm3": w_in - 2.8}
+    after = _sequence({**floor, "w_out_gm3": w_in - 3.5}, warm)
+    assert after[1][0] == "idle"

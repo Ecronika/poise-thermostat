@@ -429,6 +429,7 @@ def compose_climate_band(
     co2: float | None = None,
     prev_vent_active: bool = False,
     prev_vent_reason: str = "",
+    prev_vent_blocked: str = "",
     t_forecast_day: float | None = None,
     room_profile: str | None = None,
     clo_offset: float = 0.0,
@@ -686,6 +687,7 @@ def compose_climate_band(
         # ``mold_risk``); the comfort entry uses the zone's own RH bound.
         mould_wet_hours=mould_wet_hours,
         mould_engaged=mould_engaged,
+        prev_protect_blocked=prev_vent_blocked in ("moisture_protect", "mold_risk"),
         cfg=VentConfig(moist_rh_pct=rh_high_for_category(category)),
     )
     vent = resolve(evaluation)

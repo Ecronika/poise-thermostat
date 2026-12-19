@@ -419,6 +419,9 @@ class HumidityRuntime:
     # edge). Deliberately TRANSIENT: a restart mid-episode re-applies the
     # entry threshold once, which at worst drops the advice briefly.
     vent_reason: str = ""
+    # #24 review: the reason a ``discourage/thermal_floor`` held back last
+    # tick — the hold anchor of the shown risk. Transient like ``vent_reason``.
+    vent_blocked: str = ""
     # ADR-0071 §4: VTT/Hukka&Viitanen mould-dose model (comfort/mould_risk.py
     # ``evaluate``). Persisted (multi-day dose, must survive a restart).
     # Warm start 1.0 mirrors ``comfort.mould_risk.WARM_START_INDEX`` — written
