@@ -452,6 +452,7 @@ def test_stage_result_field_sets_are_pinned() -> None:
             "adaptive_cool",
             "device_max",
             "health_updates",
+            "contacts",  # #26 review: the snapshot the episode shadow reads
         ],
         # ADR-0071 §4.2: ``mold_min``/``mold_capped`` KEEP their names and
         # meaning (now fed by ``MouldRisk.floor``/``.capped``), so the whole

@@ -523,6 +523,7 @@ _CLIMATE_KEY_ORDER = [
     "vent_delta_gm3",
     "vent_blocked_reason",
     "vent_comfort_latch",
+    "vent_idle_inputs",
     "cool_sp_eff",
     "cool_sp_active",
     "cool_raised",
@@ -1251,3 +1252,33 @@ def test_safe_collect_swallows_non_runtime_errors_too() -> None:
         raise KeyError("kwh")  # e.g. a malformed report dict
 
     assert collector.safe_collect(raising, defaults) is defaults
+
+
+def test_the_idle_cause_inputs_are_decided_on_unrounded_values() -> None:
+    """#26 review: the episode shadow's idle cause reads the rules' own line,
+    not the one-decimal display copy of ``rh_max_safe``."""
+
+    def over(rh: float) -> tuple[bool, float]:
+        diag = _climate_band(
+            cool_ac=None,
+            hvac_modes=["heat", "off"],
+            rh=rh,
+            room=23.0,
+            t_out_eff=14.0,
+            rh_out=70.0,
+        )
+        inputs = diag["vent_idle_inputs"]
+        assert isinstance(inputs, dict)
+        assert inputs["outside_drier"] is True
+        limit = diag["rh_max_safe"]
+        assert isinstance(limit, float)
+        return bool(inputs["room_over_safe"]), limit
+
+    lo, hi = 60.0, 75.0
+    assert (over(lo)[0], over(hi)[0]) == (False, True)
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if over(mid)[0] else (mid, hi)
+    # the flag flips at the exact line; the display rounds that line
+    assert over(hi + 1e-6) == (True, round(hi, 1))
+    assert over(lo - 1e-6)[0] is False

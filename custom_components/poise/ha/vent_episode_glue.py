@@ -3,9 +3,9 @@
 The machine (``comfort/vent_episode.py``) follows the published advice every
 tick and publishes what IT would say as diagnostic keys; the advice the user
 sees still comes from the rule table. The field comparison lives in
-``vent_episode_stats``: how often the table started an "open" (what today
-notifies) against how often the machine would have prompted, and how its
-episodes ended.
+``vent_episode_stats``: what the table delivers today (bus edges and
+notification refreshes) against what the machine would ring (first asks,
+reminders, escalations), and how its episodes ended.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from ..comfort.vent_episode import (
     WINDOW_UNKNOWN,
     episode_step,
 )
+from ..comfort.ventilation import advice_transition
 
 if TYPE_CHECKING:
     from ..runtime.state import HumidityRuntime
@@ -35,15 +36,24 @@ _LOG = logging.getLogger(__name__)
 # stalled, the room sensor out): it ages nothing and credits no open time —
 # the same rule as the surface-RH mean (#16).
 MAX_GAP_MIN = 5.0
+# #26 review: like for like. The table side counts what ``advice_transition``
+# would deliver (bus edges, plus a notification refresh without an edge); the
+# machine side splits its prompts the same way.
 STAT_KEYS = (
-    "legacy_asks",
-    "prompts",
+    "legacy_open_edges",
+    "legacy_close_edges",
+    "legacy_notification_updates",
+    "episode_open_prompts",
+    "episode_close_prompts",
+    "episode_reminders",
+    "episode_escalations",
     "episodes",
     "completed",
     "performed",
     "unconfirmed",
     "aborted",
 )
+_ASKS = ("close", "discourage")
 
 
 def window_reading(
@@ -58,6 +68,8 @@ def window_reading(
             return WINDOW_OPEN, WINDOW_SOURCE_CONTACT
         if all(c.available for c in contacts):
             return WINDOW_CLOSED, WINDOW_SOURCE_CONTACT
+        if window_open:  # a contact is out: the slope fallback may still see it
+            return WINDOW_LIKELY_OPEN, WINDOW_SOURCE_SLOPE
         return WINDOW_UNKNOWN, WINDOW_SOURCE_CONTACT
     return (WINDOW_LIKELY_OPEN if window_open else WINDOW_CLOSED), WINDOW_SOURCE_SLOPE
 
@@ -83,29 +95,48 @@ def shadow_episode(
         window, source = window_reading(
             contacts, window_open=window_open, bypass=bypass
         )
-        limit = band.get("rh_max_safe")
-        delta = band.get("vent_delta_gm3")
+        seen = band.get("vent_idle_inputs")
+        idle_in = seen if isinstance(seen, dict) else {}
         action = str(band.get("vent_action") or "idle")
+        reason = str(band.get("vent_reason") or "")
+        level = str(band.get("vent_level") or "ok")
         prev = hum.vent_episode
         res = episode_step(
             prev,
             action=action,
-            reason=str(band.get("vent_reason") or ""),
-            level=str(band.get("vent_level") or "ok"),
+            reason=reason,
+            level=level,
             window=window,
             window_source=source,
             dt_min=dt,
-            room_over_safe=isinstance(limit, float) and rh is not None and rh > limit,
-            outside_drier=isinstance(delta, float) and delta > 0.0,
+            room_over_safe=bool(idle_in.get("room_over_safe")),
+            outside_drier=bool(idle_in.get("outside_drier")),
+            cool_edge_protected=bool(idle_in.get("cool_edge_protected")),
         )
-        stats = hum.vent_episode_stats
+        em = advice_transition(
+            hum.vent_last_action,
+            action,
+            notify_opt_in=True,
+            prev_reason=hum.vent_last_reason,
+            reason=reason,
+            prev_level=hum.vent_last_level,
+            level=level,
+        )
+        escalated = res.state.escalations > prev.escalations
+        first = res.state.prompts == 1 and not escalated
         bump = {
-            "legacy_asks": action == "open" and hum.vent_last_action != "open",
-            "prompts": res.prompt,
+            "legacy_open_edges": em.fire_event and action == "open",
+            "legacy_close_edges": em.fire_event and action in _ASKS,
+            "legacy_notification_updates": em.notify_create and not em.fire_event,
+            "episode_open_prompts": res.prompt and first and res.action == "open",
+            "episode_close_prompts": res.prompt and first and res.action in _ASKS,
+            "episode_reminders": res.prompt and not first and not escalated,
+            "episode_escalations": escalated,
             "episodes": res.state.episode_id > prev.episode_id,
         }
         if res.outcome and not prev.outcome:
             bump[res.outcome] = True
+        stats = hum.vent_episode_stats
         for key, hit in bump.items():
             if hit:
                 stats[key] = stats.get(key, 0) + 1

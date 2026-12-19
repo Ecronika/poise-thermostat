@@ -604,6 +604,9 @@ def compose_climate_band(
     mould_reason = _mould_reason(
         rh=rh, engaged=mould_engaged, index=mould_index, wet_hours=mould_wet_hours
     )
+    edge_protected = (
+        mold_min is not None and mold_min >= eff_cool - _PROTECTED_EDGE_TOL_K
+    )
     evaluation = evaluate_ventilation(
         w_in_gm3=w_in,
         w_out_gm3=w_out,
@@ -664,9 +667,7 @@ def compose_climate_band(
         # N8: guard 5 compares the SURFACE mean, so it needs the surface's own
         # limit. Same precondition as ``rh_max`` above — both need t_out.
         critical_rh_pct=rh_crit,
-        cool_edge_protected=(
-            mold_min is not None and mold_min >= eff_cool - _PROTECTED_EDGE_TOL_K
-        ),
+        cool_edge_protected=edge_protected,
         # ADR-0071: the same comparison on the UNGATED requirement — "the
         # fabric would need it warmer than the cooling edge", whether or not
         # the dose has earned the right to heat for it yet.
@@ -716,6 +717,13 @@ def compose_climate_band(
         # #15 D review: the comfort reason's own hysteresis latch — valid this
         # tick even when a higher reason won (payload key, not an attribute).
         "vent_comfort_latch": "moisture_out" in evaluation.open_reasons,
+        # #26 review: the idle-cause inputs as the rules saw them (unrounded);
+        # transient — the episode shadow reads and drops them.
+        "vent_idle_inputs": {
+            "room_over_safe": rh is not None and rh_max is not None and rh > rh_max,
+            "outside_drier": w_in is not None and w_out is not None and w_in > w_out,
+            "cool_edge_protected": edge_protected,
+        },
         "cool_sp_eff": cool_ac.cool_sp_eff if cool_ac else cool_sp,
         "cool_sp_active": round(eff_cool, 1),
         "cool_raised": cool_ac.raised if cool_ac else False,

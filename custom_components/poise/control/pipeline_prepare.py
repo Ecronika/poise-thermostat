@@ -711,6 +711,7 @@ def _stage_observe_guarded(
         adaptive_cool=adaptive_cool,
         device_max=device_max,
         health_updates=tuple(pending),
+        contacts=inputs.windows,
     )
 
 

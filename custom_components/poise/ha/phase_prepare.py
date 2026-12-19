@@ -747,12 +747,13 @@ class PreparePhase:
                     self._runtime.humidity,
                     climate_diag,
                     rh=ing.rh,
-                    contacts=self._reader.read_windows(),
+                    contacts=obs.contacts,
                     window_open=obs.window_open,
                     bypass=self._runtime.user.window_bypass,
                     now=ing.now,
                 )
             )
+        climate_diag.pop("vent_idle_inputs", None)  # transient, see the glue
         announce_vent_advice(
             self._hass,
             self._runtime.humidity,

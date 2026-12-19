@@ -2,7 +2,7 @@
 
 Hand-written cases prove the transitions we thought of. This module proves the
 ones we did not: it walks the whole reachable state space with a deterministic
-pseudo-random driver and checks eighteen properties that must hold for EVERY
+pseudo-random driver and checks nineteen properties that must hold for EVERY
 sequence of resolver answers, window signals and tick lengths.
 
 Three real defects came from here and from nowhere else — a prompt budget that
@@ -40,8 +40,10 @@ from custom_components.poise.comfort.vent_episode import (
     WINDOW_UNKNOWN,
     EpisodeConfig,
     EpisodeState,
+    episode_from_dict,
     episode_protected,
     episode_step,
+    episode_to_dict,
     reason_class,
 )
 
@@ -255,6 +257,10 @@ def test_state_space_soak_holds_every_invariant() -> None:
                 and (action == "open" or reason == "no_data")
             ):
                 broken.append(("completed-without-evidence", action, reason))
+            # 19 (#26 review) every reachable state survives the strict
+            # restore — its consistency checks reject only the impossible
+            if episode_from_dict(episode_to_dict(s)) != s:
+                broken.append(("restore-rejects-reachable", s))
             prev = (s.phase, s.emergency, s.prompts >= _cap(s))
             st = s
     assert not broken, broken[:5]

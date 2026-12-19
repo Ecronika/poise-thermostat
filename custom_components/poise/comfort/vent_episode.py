@@ -980,8 +980,35 @@ def episode_from_dict(data: object) -> EpisodeState | None:
             return None
         kw[f.name] = value
     state = EpisodeState(**kw)  # type: ignore[arg-type]
-    if state.phase not in _PHASES or state.level not in _LEVEL_RANK:
-        return None
-    if state.open_level not in _LEVEL_RANK:
-        return None
-    return state
+    return state if _restorable(state) else None
+
+
+_OUTCOMES: Final = (
+    OUTCOME_COMPLETED,
+    OUTCOME_PERFORMED,
+    OUTCOME_ABORTED,
+    OUTCOME_UNCONFIRMED,
+)
+_WINDOWS: Final = (
+    WINDOW_OPEN,
+    WINDOW_CLOSED,
+    WINDOW_LIKELY_OPEN,
+    WINDOW_LIKELY_CLOSED,
+    WINDOW_UNKNOWN,
+)
+
+
+def _restorable(s: EpisodeState) -> bool:
+    """Values in range AND consistent with each other (#26 review): a record
+    the machine could never have produced is not restored half-way."""
+    cooling = s.phase == PHASE_COOLDOWN
+    return (
+        s.phase in _PHASES
+        and s.level in _LEVEL_RANK
+        and s.open_level in _LEVEL_RANK
+        and s.window_prev in _WINDOWS
+        and s.outcome in ("", *_OUTCOMES)
+        and s.cooldown_scope in ("", *_REASON_CLASS.values())
+        and (cooling or not (s.outcome or s.pending_reason))
+        and (s.opened_seen or (s.phase != PHASE_VENTILATING and s.open_min == 0))
+    )

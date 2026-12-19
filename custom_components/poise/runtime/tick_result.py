@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from ..ha.tick_snapshot import TickConfigSnapshot
     from ..multi.lifecycle import LifecyclePolicy
     from ..multi.resolvers import DeviceRuntime
-    from .tick_inputs import PresenceSnapshot, TickInputs
+    from .tick_inputs import BinarySensorSnapshot, PresenceSnapshot, TickInputs
 
 
 class PersistencePhase(Enum):
@@ -350,6 +350,8 @@ class ObservationResult:
     adaptive_cool: bool
     device_max: float
     health_updates: tuple[HealthUpdate, ...] = ()
+    # #26 review: the contacts THIS tick decided on, for the episode shadow.
+    contacts: tuple[BinarySensorSnapshot, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
