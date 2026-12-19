@@ -144,6 +144,7 @@ _ATTRS = (
     "vent_action",
     "vent_reason",
     "vent_level",
+    "vent_blocked_reason",
     "vent_delta_gm3",
     "compressor_gate_would_block",
     "compressor_mode_hold_remaining",

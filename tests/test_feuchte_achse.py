@@ -96,7 +96,7 @@ def _advise(**kw: object) -> VentilationAdvice:
         "co2_ppm": None,
         "window_open": False,
         "occupied": True,
-        "prev_advice_active": False,
+        "prev_moisture_comfort": False,
     }
     base.update(kw)
     return ventilation_advise(**base)  # type: ignore[arg-type]
@@ -107,13 +107,18 @@ def test_no_outdoor_source_is_silent() -> None:
     assert _advise(w_in_gm3=None).action == "idle"
 
 
-def test_rule1_mold_mean_triggers_ungated_and_escalates() -> None:
-    a = _advise(surface_rh_mean_pct=76.0, occupied=False)
-    assert (a.action, a.reason, a.level) == ("open", "mold_risk", "warn")
-    b = _advise(surface_rh_mean_pct=76.0, mold_floor_binding=True)
-    assert b.level == "alert"
-    c = _advise(surface_rh_mean_pct=76.0, mold_capped=True)
-    assert c.level == "alert"
+def test_15d_the_mean_alone_no_longer_opens() -> None:
+    # Updated deliberately (#15 D): this pinned the old rule 1 (48-h mean over
+    # 75 % -> open/mold_risk). The field replay showed it holding the advice
+    # for days; ``mold_risk`` is now the escalation of a protection episode
+    # (test_vent_evaluation), and the mean alone opens nothing.
+    for kw in (
+        {"occupied": False},
+        {"mold_floor_binding": True},
+        {"mold_capped": True},
+    ):
+        a = _advise(surface_rh_mean_pct=76.0, **kw)
+        assert a.reason != "mold_risk"
 
 
 def test_rule2_dry_veto_ungated_and_excludes_mold() -> None:
@@ -138,7 +143,7 @@ def test_rule3_hysteresis_latch_asymmetric() -> None:
     # delta 2.0 is below the 3.0 entry but above the 1.5 exit
     fresh = _advise(w_in_gm3=10.0, w_out_gm3=8.0)
     assert fresh.action == "idle"
-    held = _advise(w_in_gm3=10.0, w_out_gm3=8.0, prev_advice_active=True)
+    held = _advise(w_in_gm3=10.0, w_out_gm3=8.0, prev_moisture_comfort=True)
     assert held.action == "open" and held.advice_active
 
 
@@ -285,9 +290,10 @@ def test_rule3t_muggy_outside_vetoes_free_cooling() -> None:
 
 
 def test_rule3t_precedence_yields_to_mold_dry_and_thermal_floor() -> None:
-    # mould (rule 1) outranks free-cooling
+    # #15 D (updated deliberately): the 48-h mean no longer opens for mould,
+    # so it no longer outranks free-cooling either.
     a = _free_cool(w_out_gm3=5.0, surface_rh_mean_pct=76.0)
-    assert a.reason == "mold_risk"
+    assert a.reason == "heat_out"
     # a still-valid moisture reason keeps the window open over cooled_off
     keep = _free_cool(
         w_in_gm3=12.0,
@@ -452,8 +458,9 @@ def test_mold_guard_reads_the_requirement_not_the_enforced_floor() -> None:
 
 
 def test_mold_guard_precedence_below_rule1_and_above_the_rest() -> None:
-    # rule 1 wins: drier outside + an acute 48-h mean means airing still helps
-    assert _bound_edge(surface_rh_mean_pct=76.0).reason == "mold_risk"
+    # #15 D (updated deliberately): the mean no longer outranks the guard —
+    # no protective close can be overridden by an opening reason.
+    assert _bound_edge(surface_rh_mean_pct=76.0).reason == "mold_guard"
     # ... over the dryness veto (rule 2)
     assert _bound_edge(w_in_gm3=6.0, w_out_gm3=3.0).reason == "mold_guard"
     # ... over the thermal floor (rule 5a), which only fires once the AIR
@@ -543,7 +550,7 @@ def _n4_advise(**over: object) -> VentilationAdvice:
         co2_ppm=None,
         window_open=False,
         occupied=True,
-        prev_advice_active=False,
+        prev_moisture_comfort=False,
     )
     base.update(over)
     return ventilation_advise(**base)  # type: ignore[arg-type]
@@ -602,7 +609,7 @@ def test_n4_too_dry_closes_an_open_window_instead_of_discouraging_it() -> None:
     assert _n4_advise(w_in_gm3=6.0, w_out_gm3=4.0, window_open=True).reason == "too_dry"
 
 
-def test_n4_mold_risk_keeps_the_fixed_limit_on_purpose() -> None:
+def test_n4_kitchen_still_closes_and_the_mean_opens_nothing() -> None:
     """The one review proposal that was built and then REJECTED.
 
     Moving rule 1 onto ADR-0071's dynamic ``rh_max_safe`` looks like the
@@ -623,8 +630,9 @@ def test_n4_mold_risk_keeps_the_fixed_limit_on_purpose() -> None:
     assert (
         _n4_advise(surface_rh_mean_pct=72.0, rh_max_safe_pct=69.6).reason != "mold_risk"
     )
-    # the fixed limit still fires where it should: absolutely wet surfaces.
-    assert _n4_advise(surface_rh_mean_pct=76.0).reason == "mold_risk"
+    # #15 D (updated deliberately): rule 1 is gone — the mean opens nothing,
+    # on any limit; ``mold_risk`` only escalates a protection episode.
+    assert _n4_advise(surface_rh_mean_pct=76.0).reason != "mold_risk"
 
 
 def test_n4_1_outdoor_humidity_needs_a_measured_temperature() -> None:
@@ -857,13 +865,13 @@ def test_n6b_stand_down_shares_the_moisture_rule_own_hysteresis() -> None:
     # 2.5 and 2.0: below the 3.0 entry, above the 1.5 exit — the episode holds
     for w_out in (9.5, 10.0):
         advice = _over_the_line(
-            w_out_gm3=w_out, prev_moisture_airing=True, prev_advice_active=True
+            w_out_gm3=w_out, prev_moisture_airing=True, prev_moisture_comfort=True
         )
         assert (advice.action, advice.reason) == ("open", "moisture_out"), w_out
     # ... and the tick the episode expires the guard takes over in the SAME
     # tick, not one later: no ``idle`` gap over an open window and wet walls.
     ended = _over_the_line(
-        w_out_gm3=10.6, prev_moisture_airing=True, prev_advice_active=True
+        w_out_gm3=10.6, prev_moisture_airing=True, prev_moisture_comfort=True
     )
     assert (ended.action, ended.reason) == ("close", "mold_guard")
 
@@ -881,7 +889,7 @@ def test_n6b_stand_down_needs_the_whole_moisture_reason_not_just_the_gain() -> N
             w_out_gm3=10.4,
             occupied=False,
             prev_moisture_airing=running,
-            prev_advice_active=running,
+            prev_moisture_comfort=running,
         )
         assert (advice.action, advice.reason) == ("close", "mold_guard"), running
 
@@ -906,7 +914,7 @@ def test_n6b_cold_winter_air_does_not_switch_the_guard_off() -> None:
         rh_max_safe_pct=58.4,
         surface_rh_mean_pct=54.8,
         prev_moisture_airing=False,
-        prev_advice_active=False,
+        prev_moisture_comfort=False,
     )
     assert (winter.action, winter.reason) == ("close", "mold_guard")
 
@@ -1171,7 +1179,9 @@ def _em(prev: tuple[str, str, str], now: tuple[str, str, str], *, opt_in: bool =
 
 
 def test_reason_change_in_a_running_episode_refreshes_the_notification() -> None:
-    em = _em(("open", "mold_risk", "warn"), ("open", "moisture_out", "ok"))
+    # #15 D (updated deliberately): ``mold_risk`` now carries the protection
+    # episode's edge, so the comfort pair shows the plain reason change.
+    em = _em(("open", "moisture_out", "ok"), ("open", "co2", "ok"))
     assert em == AdviceEmission(False, True, False)  # text update, no event
 
 
@@ -1187,7 +1197,7 @@ def test_unchanged_advice_does_nothing() -> None:
 
 def test_refresh_respects_the_opt_out_and_needs_an_episode() -> None:
     assert _em(
-        ("open", "mold_risk", "warn"), ("open", "co2", "warn"), opt_in=False
+        ("open", "moisture_out", "ok"), ("open", "co2", "warn"), opt_in=False
     ) == (AdviceEmission(False, False, False))
     # no episode on either side (idle -> idle, reasons differ): nothing
     assert _em(("idle", "no_gain", "ok"), ("idle", "no_data", "ok")) == AdviceEmission(

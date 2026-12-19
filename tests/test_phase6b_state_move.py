@@ -166,6 +166,7 @@ PROXY_MAP: dict[str, tuple[str, str]] = {
 # name. Every entry needs a reason.
 POST_RELOCATION_FIELDS: dict[tuple[str, str], str] = {
     ("humidity", "vent_last_level"): "#15 B notification level edge (transient)",
+    ("humidity", "vent_blocked"): "#24 shown-risk hold anchor (transient)",
     ("humidity", "mould_mono"): "#18 dose time anchor (transient)",
     ("humidity", "rh_unavailable_since"): "humidity outage clock (transient)",
     ("humidity", "surface_rh_mono"): "#16 surface-mean time anchor (transient)",
@@ -177,7 +178,7 @@ POST_RELOCATION_FIELDS: dict[tuple[str, str], str] = {
     # ADR-0066 humidity axis (v0.180.0): ventilation-advice latch + surface-RH
     # EWMA — born on the group, persisted via the codec snapshot built directly
     # from zone_runtime (no coordinator proxy ever existed).
-    ("humidity", "vent_active"): "ADR-0066 ventilation-advice hysteresis latch",
+    ("humidity", "vent_comfort_latch"): "ADR-0066 ventilation-advice hysteresis latch",
     ("humidity", "surface_rh_mean"): "ADR-0066 surface-RH EWMA (tau=48 h)",
     ("humidity", "vent_last_action"): "ADR-0066 B.5 emission edge (transient)",
     ("humidity", "vent_reason"): "ADR-0066 N1 rule-3t dT hysteresis anchor (transient)",

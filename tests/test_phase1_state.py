@@ -80,7 +80,7 @@ EXPECTED_PERSISTED: dict[type[Any], frozenset[str]] = {
     HumidityRuntime: frozenset(
         {
             "dry_active",
-            "vent_active",
+            "vent_comfort_latch",
             "surface_rh_mean",
             "mould_index",
             "mould_wet_hours",

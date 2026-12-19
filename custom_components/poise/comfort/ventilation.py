@@ -31,16 +31,21 @@ DEFAULT_MOIST_GM3: float = 8.7  # 20 °C/50 % (DIN 4108-2 reference indoor clima
 # at 18 °C but only 32.1 % at 28 °C. Both are therefore paired with a RELATIVE
 # companion, and both companions are the SAME point expressed on the other
 # axis, so nothing new had to be calibrated:
-#   * 8.7 g/m³ IS 50 % RH at the 20 °C reference temperature -> moist_rh_pct.
-#     The two conditions coincide at the reference climate the number comes
-#     from; below it the absolute test binds, above it the relative one does.
+#   * 8.7 g/m³ IS 50 % RH at the 20 °C reference temperature. #15 D moved
+#     the relative half (moist_rh_pct) to the comfort upper bound, 60 % in
+#     category II (the seam passes the zone's own): 50 % is a reference
+#     climate, not a reason to air, and held in a heated room most of the
+#     winter (field replay: 65-74 % of the time). The absolute half stays.
 #   * 7.0 g/m³ IS ~40 % RH at 20 °C. The dryness veto does NOT take 40 here
 #     but 35, deliberately: rule 2 sits ABOVE rule 3t, so a 40 % line would
 #     veto free-cooling for a summer room at 26 °C/40 % (9.8 g/m³ — not dry by
 #     any measure), and the veto would quietly cost the hot-day advice the 3t
 #     rule exists for. 35 % keeps that case free-coolable and still catches
 #     the physiologically dry room. Inside the 35–40 % band the review named.
-DEFAULT_MOIST_RH_PCT: float = 50.0
+DEFAULT_MOIST_RH_PCT: float = 60.0
+# #15 D: wet hours after which a protection episode is named a mould risk
+# (start value from the field replay; ``mould_engaged`` escalates at once).
+DEFAULT_SUSTAINED_WET_H: float = 6.0
 DEFAULT_DRY_WARN_RH_PCT: float = 35.0
 DEFAULT_SURFACE_LIMIT_PCT: float = 80.0  # mould criterion (EN ISO 13788, mold.py)
 DEFAULT_SURFACE_MARGIN_PP: float = 5.0  # technical margin (sensor noise, f_Rsi)
@@ -74,6 +79,7 @@ class VentConfig:
     dry_warn_gm3: float = DEFAULT_DRY_WARN_GM3
     moist_gm3: float = DEFAULT_MOIST_GM3
     moist_rh_pct: float = DEFAULT_MOIST_RH_PCT
+    sustained_wet_h: float = DEFAULT_SUSTAINED_WET_H
     dry_warn_rh_pct: float = DEFAULT_DRY_WARN_RH_PCT
     surface_limit_pct: float = DEFAULT_SURFACE_LIMIT_PCT
     surface_margin_pp: float = DEFAULT_SURFACE_MARGIN_PP
@@ -95,10 +101,13 @@ class VentilationAdvice:
     #             no_gain|no_data
     level: str  # "ok" | "warn" | "alert" (card urgency)
     delta_gm3: float | None  # w_in - w_out behind the advice (None w/o data)
+    # #15 D review: the opening reason a ``discourage/thermal_floor`` holds
+    # back, so the risk stays visible while airing is not advised.
+    blocked: str | None = None
 
     @property
     def advice_active(self) -> bool:
-        """The hysteresis latch fed back as ``prev_advice_active``."""
+        """The advice asks for an open window."""
         return self.action == "open"
 
 
@@ -129,6 +138,8 @@ class VentilationEvaluation:
 
 
 _HARD_CLOSE: frozenset[str] = frozenset({"mold_guard", "thermal_floor"})
+# Verdicts that END one reason's airing rather than protect against it.
+_END: frozenset[str] = frozenset({"target_reached", "cooled_off"})
 
 
 def ewma_step(prev: float | None, x: float, dt_min: float, tau_min: float) -> float:
@@ -183,7 +194,7 @@ def evaluate_ventilation(
     co2_ppm: float | None,
     window_open: bool,
     occupied: bool,
-    prev_advice_active: bool,
+    prev_moisture_comfort: bool,
     cfg: VentConfig = _DEFAULT,
     rh_pct: float | None = None,
     room_c: float | None = None,
@@ -200,15 +211,18 @@ def evaluate_ventilation(
     critical_rh_pct: float | None = None,
     cool_edge_protected: bool = False,
     surface_needs_warmer: bool = False,
+    mould_wet_hours: float = 0.0,
+    mould_engaged: bool = False,
+    prev_protect_blocked: bool = False,
 ) -> VentilationEvaluation:
     """Decision table B.2 of the design, precedence top-down.
 
     #15 C (ADR-0074 step 2): every rule is evaluated and every valid verdict
     collected in that precedence order; ``ventilation_advise`` resolves them
-    to the one legacy winner. The predicates have no side effects, so
-    evaluating past the winner changes nothing about it.
+    to one verdict (``resolve``, #15 D: protection first, then opening
+    reasons, then the end of a reason).
 
-    Building protection (mould, rule 1) and the dryness veto (rule 2) are
+    Building protection (mould, rules 1b/2b) and the dryness veto (rule 2) are
     never occupancy-gated; the comfort reasons (moisture, CO2 — rules 3/4)
     only fire while occupied. Rule 5 closes the loop event-driven instead of
     with the blueprints' fixed timer. Every moisture rule additionally
@@ -278,34 +292,13 @@ def evaluate_ventilation(
     )
     outside_drier = delta is not None and delta > 0.0
     _d = round(delta, 1) if delta is not None else None
-    # Rule 1 — mould cause (EWMA mean, never gated). Escalates to alert when
-    # the floor is currently costing heat (binding) or can no longer protect
-    # (capped). Requires drier outside air to be actionable at all.
-    # N4, REJECTED after implementation: the 2026-09-13 review proposed moving
-    # this limit onto the dynamic ``rh_max_safe`` of ADR-0071, as N3 did for
-    # the mould GUARD. Built, and the N2 regression case caught it: the live
-    # kitchen tick (mean 72 %, ceiling 69.6 %) then clears 69.6 - 5 and rule 1
-    # advises OPEN — the exact defect N2 exists to remove.
-    #
-    # The reason is not an oversight, it is the variables. A LOW ``rh_max_safe``
-    # means a COLD surface, and a cold surface argues for closing the window,
-    # not for opening it. Tying the "open" advice to that ceiling makes it fire
-    # earliest in precisely the situation where opening is harmful. The fixed
-    # 80 % asks a different and, here, the right question: are the surfaces
-    # ABSOLUTELY wet, regardless of what this wall could tolerate. The guard
-    # below owns the relative question. Pinned by
-    # ``test_n4_mold_risk_keeps_the_fixed_limit_on_purpose``.
-    if (
-        have_moisture
-        and surface_rh_mean_pct is not None
-        and surface_rh_mean_pct >= cfg.surface_limit_pct - cfg.surface_margin_pp
-        and outside_drier
-    ):
-        level = "alert" if (mold_floor_binding or mold_capped) else "warn"
-        found.append(VentilationAdvice("open", "mold_risk", level, _d))
+    # #15 D: the 48-h surface mean no longer opens a window on its own (the
+    # former rule 1). The field replay showed it holding an open advice for
+    # days while airing changed nothing; ``mold_risk`` is now the sustained
+    # escalation of rule 2b below. The mean stays a diagnostic and the input
+    # of guard 5 (``surface_near_limit``).
     # Rule 1b (N2) — mould GUARD: close the window before the fabric pays.
-    # Below rule 1 (drier outside air plus an acute 48-h mean still argues for
-    # airing) but above everything else, including the dryness veto, which
+    # Above every opening reason (#15 D) and above the dryness veto, which
     # would only "discourage" where the building needs the window shut. Reads
     # the CURRENT surface RH, not the 48-h mean: the mean is deliberately slow
     # (mould CAUSE), while this is the acute state. Building protection ->
@@ -313,13 +306,10 @@ def evaluate_ventilation(
     # N7.1 corrected WHICH value carries that comparison: the limit is read on
     # the room's own RH against ``rh_max_safe`` (the room-air ceiling), which is
     # the same statement as "the surface is over ``critical_rh``", in the other
-    # coordinate. The current-vs-mean distinction this paragraph describes is
-    # unchanged and still the point — rule 1 takes the 48-h mean, this rule the
-    # instantaneous state.
+    # coordinate.
     # ADR-0071: ``surface_needs_warmer``, NOT the enforced floor — see the
-    # docstring. The rule-1 precedence above is also what keeps the obvious
-    # false positive out: a bathroom after a shower has an acute mean too, and
-    # with drier air outside rule 1 says "open" before this rule is reached.
+    # docstring. An airing Poise asked for is protected by the stand-down
+    # below (N6), not by an opening rule above this one.
     # N6 (live finding, bedroom 2026-09-14): the rule STANDS DOWN while an
     # airing episode THIS advice itself asked for is still running. Its two
     # physical conditions say nothing about the window — they were already
@@ -358,7 +348,10 @@ def evaluate_ventilation(
     # humidity lines, so a room that has dried below them stops being a
     # reason to keep the window open even while the outside air is still
     # much drier.
-    threshold = cfg.delta_off_gm3 if prev_advice_active else cfg.delta_on_gm3
+    # #15 D review: the comfort reason's OWN latch — it was valid last tick,
+    # even when a higher reason won — not "any advice was open", which let a
+    # protection or free-cooling episode hand its hold line to a comfort entry.
+    threshold = cfg.delta_off_gm3 if prev_moisture_comfort else cfg.delta_on_gm3
     moisture_comfort_condition = (
         occupied
         and delta is not None
@@ -405,20 +398,23 @@ def evaluate_ventilation(
     # whether the fabric is over its line, only about what to do while the
     # window is open, and there the stand-down below decides.
     #
-    # Own hysteresis on the own reason, not on the global ``prev_advice_active``
-    # anchor: entry at ``delta_on``, hold at ``delta_off``. That is the
-    # cause-specific shape the rest of the axis is meant to grow into.
+    # Own hysteresis on the own reason: entry at ``delta_on``, hold at
+    # ``delta_off`` — the same shape the comfort entry has since #15 D.
     protect_threshold = cfg.delta_off_gm3 if prev_moisture_protect else cfg.delta_on_gm3
-    protect_reason_valid = (
-        rh_pct is not None
-        and rh_max_safe_pct is not None
-        and rh_pct > rh_max_safe_pct
-        and delta is not None
-        and delta >= protect_threshold
-        # An ENFORCED floor means the fabric is already being paid for with
-        # heat; airing then works against the protection rather than for it.
-        and not cool_edge_protected
+    # The RISK, before the question whether airing may address it (#24 review:
+    # an enforced floor holding the cooling edge must not hide it).
+    over_line = (
+        rh_pct is not None and rh_max_safe_pct is not None and rh_pct > rh_max_safe_pct
     )
+    protect_risk = over_line and delta is not None and delta >= protect_threshold
+    # The SHOWN risk at the floor holds on its own latch too (#24 review): a
+    # held-back risk is no airing, so it lowers the line for the display only,
+    # never for an opening reason.
+    shown_threshold = cfg.delta_off_gm3 if prev_protect_blocked else protect_threshold
+    risk_shown = over_line and delta is not None and delta >= shown_threshold
+    # An ENFORCED floor means the fabric is already being paid for with
+    # heat; airing then works against the protection rather than for it.
+    protect_reason_valid = protect_risk and not cool_edge_protected
     # Both validity predicates already carry ``not cool_edge_protected`` (N9 for
     # the comfort entry, N7 for the protection one), so the stand-down needs it
     # only once — in them, where it belongs.
@@ -504,8 +500,20 @@ def evaluate_ventilation(
     # window. The bathroom of 2026-09-14 — 69.5 % against a 63.3 % ceiling,
     # 5.1 g/m³ to gain, empty for seven hours — had every moisture condition
     # met and was silent only because rule 3 is occupancy-gated.
+    # #15 D: a protection episode that lasts escalates to ``mold_risk`` — the
+    # same condition, so the advice time does not grow, only its message and
+    # urgency (alert once the floor costs heat or can no longer protect).
+    # same tolerance as the dose's own wet-hour edge (``acute_wet``): a sum of
+    # real-time steps lands a hair under an exact 6 h
+    if mould_engaged or mould_wet_hours >= cfg.sustained_wet_h - 1e-9:
+        urgent = mold_floor_binding or mold_capped
+        protection = VentilationAdvice(
+            "open", "mold_risk", "alert" if urgent else "warn", _d
+        )
+    else:
+        protection = VentilationAdvice("open", "moisture_protect", "warn", _d)
     if protect_reason_valid:
-        found.append(VentilationAdvice("open", "moisture_protect", "warn", _d))
+        found.append(protection)
     # Rule 2b-close (N7) — the episode this axis started must end explicitly.
     # Without it a protection airing that reaches its goal while the outside
     # air is still much drier falls through to ``no_gain`` and leaves the
@@ -600,6 +608,23 @@ def evaluate_ventilation(
     # to swallow. Still inert until the ADR-0049 backend lands.
     if occupied and co2_ppm is not None and co2_ppm >= cfg.co2_ppm:
         found.append(VentilationAdvice("open", "co2", "ok", _d))
+    # #15 D admissibility: at the thermal floor an open window is closed again
+    # at once (rule 5a), so with the window shut no opening reason is
+    # prompted — the advice says "keep closed" and the reason stays visible.
+    held = [v for v in found if v.action == "open"]
+    if risk_shown and not protect_reason_valid:
+        held.insert(0, protection)  # the risk the enforced floor keeps from airing
+    if room_at_thermal_floor and not window_open and held:
+        urgent = any(v.level == "alert" for v in held)  # a capped floor stays urgent
+        found.append(
+            VentilationAdvice(
+                "discourage",
+                "thermal_floor",
+                "alert" if urgent else "warn",
+                _d,
+                blocked=held[0].reason,
+            )
+        )
     # Rule 3t close — the free-cooling episode ends (edge gone, room in band,
     # or outside turned muggy) while the window is still open. AFTER rules
     # 3/4 on purpose: a still-valid moisture/CO2 reason keeps the window open.
@@ -622,16 +647,25 @@ def evaluate_ventilation(
     return VentilationEvaluation(tuple(found), idle)
 
 
-def resolve_legacy(evaluation: VentilationEvaluation) -> VentilationAdvice:
-    """The single winner the table published until #15 C: the first verdict."""
-    return evaluation.verdicts[0] if evaluation.verdicts else evaluation.idle
+def _rank(v: VentilationAdvice) -> int:
+    if v.reason in _END:
+        return 2
+    return 1 if v.action == "open" else 0
+
+
+def resolve(evaluation: VentilationEvaluation) -> VentilationAdvice:
+    """#15 D: protective closes and vetoes beat every opening reason, and an
+    opening reason beats the END of another one (a reason ending is not the
+    airing ending); table order decides within each group."""
+    ranked = sorted(evaluation.verdicts, key=_rank)
+    return ranked[0] if ranked else evaluation.idle
 
 
 def _resolved[**P](
     evaluate: Callable[P, VentilationEvaluation],
 ) -> Callable[P, VentilationAdvice]:
     def advise(*args: P.args, **kwargs: P.kwargs) -> VentilationAdvice:
-        return resolve_legacy(evaluate(*args, **kwargs))
+        return resolve(evaluate(*args, **kwargs))
 
     return advise
 
@@ -655,6 +689,7 @@ ventilation_advise = _resolved(evaluate_ventilation)
 # is historical: membership governs the EDGE, and whether a notification is
 # created still follows from the action.
 NOTIFY_REASONS: tuple[str, ...] = ("mold_guard", "moisture_protect")
+_EDGE_ALIAS: dict[str, str] = {"mold_risk": "moisture_protect"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -699,8 +734,13 @@ def advice_transition(
     ``open/moisture_out`` or ``-> alert``) refreshes the notification while
     the bus stays silent — automations keep the edge semantics above.
     """
-    prev_key = (prev_action, prev_reason if prev_reason in NOTIFY_REASONS else "")
-    key = (action, reason if reason in NOTIFY_REASONS else "")
+    # #15 D: ``mold_risk`` is the escalation of a running protection episode,
+    # so for the edge it IS ``moisture_protect`` — the change refreshes the
+    # notification but fires no event.
+    prev_r = _EDGE_ALIAS.get(prev_reason, prev_reason)
+    r = _EDGE_ALIAS.get(reason, reason)
+    prev_key = (prev_action, prev_r if prev_r in NOTIFY_REASONS else "")
+    key = (action, r if r in NOTIFY_REASONS else "")
     episode = action == "open" or reason in NOTIFY_REASONS
     prev_episode = prev_action == "open" or prev_reason in NOTIFY_REASONS
     if key == prev_key or (prev_action == "" and action == "idle"):

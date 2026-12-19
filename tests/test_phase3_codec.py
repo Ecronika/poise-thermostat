@@ -84,7 +84,7 @@ EXPECTED_PAYLOAD_KEYS = (
     "tau_settle",
     "hdh_savings",
     "dry_active",
-    "vent_active",
+    "vent_comfort_latch",
     "surface_rh_mean",
     "mould_index",
     "mould_wet_hours",
@@ -885,3 +885,14 @@ def test_carry_is_dropped_with_an_implausible_dose() -> None:
     raw = _v1(mould_index=7.0, mould_wet_hours=12.0, mould_dry_hours=3.0)
     raw["mould_engaged"] = True
     assert codec.decode(raw, now_wall=NOW_WALL).diagnostics.mould_engaged is None
+
+
+def test_an_old_any_advice_latch_is_not_read_as_the_comfort_latch() -> None:
+    """Review of #24: before 0.198.0 ``vent_active`` meant "any advice open";
+    the comfort hysteresis reads ``vent_comfort_latch``. An old store restores
+    nothing (the latch starts False) instead of handing a protection episode's
+    hold line to the comfort entry."""
+    old = codec.decode(_v1(vent_active=True), now_wall=NOW_WALL)
+    assert old.diagnostics.vent_comfort_latch is None
+    new = codec.decode(_v1(vent_comfort_latch=True), now_wall=NOW_WALL)
+    assert new.diagnostics.vent_comfort_latch is True

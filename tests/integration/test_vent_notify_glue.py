@@ -52,8 +52,9 @@ def _diag(reason: str, level: str = "warn", action: str = "open") -> dict[str, A
 async def test_a_reachable_sequence_refreshes_and_dismisses(
     hass: HomeAssistant,
 ) -> None:
-    """moisture_out -> unchanged -> mold_risk/warn -> alert -> warn -> idle: the
-    bus sees only the episode edges, the notification every content change."""
+    """moisture_protect -> unchanged -> mold_risk/warn (#15 D escalation) ->
+    alert -> warn -> idle: the bus sees only the episode edges, the
+    notification every content change."""
     events = async_capture_events(hass, EVENT_VENT_ADVICE)
     hum = HumidityRuntime()
     log = SimpleNamespace(debug=lambda *a, **k: None)
@@ -62,9 +63,9 @@ async def test_a_reachable_sequence_refreshes_and_dismisses(
         patch.object(vent_advice.persistent_notification, "async_dismiss") as dismiss,
     ):
         for diag in (
-            _diag("moisture_out", "ok"),  # episode starts: event + notification
-            _diag("moisture_out", "ok"),  # unchanged: nothing
-            _diag("mold_risk", "warn"),  # reason changed: refresh only
+            _diag("moisture_protect", "warn"),  # starts: event + notification
+            _diag("moisture_protect", "warn"),  # unchanged: nothing
+            _diag("mold_risk", "warn"),  # escalated: refresh only
             _diag("mold_risk", "alert"),  # escalation: refresh only
             _diag("mold_risk", "warn"),  # de-escalation: refresh only
             _diag("no_gain", "ok", action="idle"),  # episode ends: event + dismiss

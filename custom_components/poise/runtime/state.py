@@ -365,7 +365,7 @@ class PresenceRuntime:
 class HumidityRuntime:
     """Long-lived humidity state; the dry decision itself runs live per tick.
 
-    Persisted: ``dry_active``, ``vent_active``, ``surface_rh_mean``,
+    Persisted: ``dry_active``, ``vent_comfort_latch``, ``surface_rh_mean``,
     ``mould_index``, ``mould_wet_hours`` and ``mould_dry_hours`` — the two
     hysteresis latches must survive a restart between their thresholds, the
     ~48 h surface-RH mean is days of wall history a reboot would otherwise
@@ -377,7 +377,7 @@ class HumidityRuntime:
     PERSISTED_FIELDS: ClassVar[frozenset[str]] = frozenset(
         {
             "dry_active",
-            "vent_active",
+            "vent_comfort_latch",
             "surface_rh_mean",
             "mould_index",
             "mould_wet_hours",
@@ -387,10 +387,11 @@ class HumidityRuntime:
     )
 
     dry_active: bool = False  # ADR-0050/0051 dry-active hysteresis latch
-    # ADR-0066 humidity axis (advice-only): the ventilation-advice hysteresis
-    # latch and the ~48 h surface-RH EWMA (the mould CAUSE) — the mean must
-    # survive a restart or every reboot forgets days of wall history.
-    vent_active: bool = False
+    # ADR-0066 humidity axis (advice-only): the comfort reason's hysteresis
+    # latch (``moisture_out`` valid last tick, #15 D review) and the ~48 h
+    # surface-RH EWMA (the mould CAUSE) — the mean must survive a restart or
+    # every reboot forgets days of wall history.
+    vent_comfort_latch: bool = False
     surface_rh_mean: float | None = None
     # #16: monotonic instant of the last sample folded into the mean.
     # Transient: a restart, an outage or a gap re-anchors instead of
@@ -418,6 +419,9 @@ class HumidityRuntime:
     # edge). Deliberately TRANSIENT: a restart mid-episode re-applies the
     # entry threshold once, which at worst drops the advice briefly.
     vent_reason: str = ""
+    # #24 review: the reason a ``discourage/thermal_floor`` held back last
+    # tick — the hold anchor of the shown risk. Transient like ``vent_reason``.
+    vent_blocked: str = ""
     # ADR-0071 §4: VTT/Hukka&Viitanen mould-dose model (comfort/mould_risk.py
     # ``evaluate``). Persisted (multi-day dose, must survive a restart).
     # Warm start 1.0 mirrors ``comfort.mould_risk.WARM_START_INDEX`` — written

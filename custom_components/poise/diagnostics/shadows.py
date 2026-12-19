@@ -73,7 +73,9 @@ from ..comfort.pmv import (
 )
 from ..comfort.ventilation import (
     DEFAULT_DRY_WARN_GM3,
-    ventilation_advise,
+    VentConfig,
+    evaluate_ventilation,
+    resolve,
 )
 from ..control.reference_offset import compensated_setpoint
 from ..estimation.psychrometrics import absolute_humidity
@@ -427,6 +429,7 @@ def compose_climate_band(
     co2: float | None = None,
     prev_vent_active: bool = False,
     prev_vent_reason: str = "",
+    prev_vent_blocked: str = "",
     t_forecast_day: float | None = None,
     room_profile: str | None = None,
     clo_offset: float = 0.0,
@@ -601,7 +604,7 @@ def compose_climate_band(
     mould_reason = _mould_reason(
         rh=rh, engaged=mould_engaged, index=mould_index, wet_hours=mould_wet_hours
     )
-    vent = ventilation_advise(
+    evaluation = evaluate_ventilation(
         w_in_gm3=w_in,
         w_out_gm3=w_out,
         surface_rh_mean_pct=surface_mean,
@@ -613,7 +616,7 @@ def compose_climate_band(
         co2_ppm=co2,
         window_open=window_open,
         occupied=occupied,
-        prev_advice_active=prev_vent_active,
+        prev_moisture_comfort=prev_vent_active,
         # N5: the room's own relative humidity — the same reading ``w_in``
         # above was computed from, so it is present whenever ``w_in`` is. The
         # humidity limits are paired with it because a gram count means a
@@ -646,10 +649,11 @@ def compose_climate_band(
         # N6: an airing episode THIS axis asked for is still running. Both
         # open-advices that argue from moisture count; ``heat_out`` does not —
         # that one is the thermal rule and carries its own guards.
-        prev_moisture_airing=prev_vent_reason in ("moisture_out", "mold_risk"),
+        prev_moisture_airing=prev_vent_reason == "moisture_out",
         # N7: the protection entry holds on its OWN reason, so the axis can
         # grow cause-specific hysteresis one rule at a time.
-        prev_moisture_protect=prev_vent_reason == "moisture_protect",
+        # #15 D: ``mold_risk`` is the protection episode, escalated.
+        prev_moisture_protect=prev_vent_reason in ("moisture_protect", "mold_risk"),
         # N2: the mould guard. The EDGE is what matters, not which value the
         # floor happened to raise: a floor under the setpoint (the winter
         # normal case, floor 22.1 / edge 25.0) leaves free-cooling perfectly
@@ -679,7 +683,14 @@ def compose_climate_band(
                 else _PROTECTED_EDGE_TOL_K
             )
         ),
+        # #15 D: the dose says how long the fabric has been wet (escalation to
+        # ``mold_risk``); the comfort entry uses the zone's own RH bound.
+        mould_wet_hours=mould_wet_hours,
+        mould_engaged=mould_engaged,
+        prev_protect_blocked=prev_vent_blocked in ("moisture_protect", "mold_risk"),
+        cfg=VentConfig(moist_rh_pct=rh_high_for_category(category)),
     )
+    vent = resolve(evaluation)
     return {
         "abs_humidity_gm3": round(w_in, 1) if w_in is not None else None,
         "abs_humidity_out_gm3": round(w_out, 1) if w_out is not None else None,
@@ -701,7 +712,10 @@ def compose_climate_band(
         "vent_reason": vent.reason,
         "vent_level": vent.level,
         "vent_delta_gm3": vent.delta_gm3,
-        "vent_advice_active": vent.advice_active,
+        "vent_blocked_reason": vent.blocked,
+        # #15 D review: the comfort reason's own hysteresis latch — valid this
+        # tick even when a higher reason won (payload key, not an attribute).
+        "vent_comfort_latch": "moisture_out" in evaluation.open_reasons,
         "cool_sp_eff": cool_ac.cool_sp_eff if cool_ac else cool_sp,
         "cool_sp_active": round(eff_cool, 1),
         "cool_raised": cool_ac.raised if cool_ac else False,

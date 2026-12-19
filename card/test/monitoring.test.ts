@@ -445,6 +445,24 @@ test("ventChip shows the open advice and the mould guard only (ADR-0066 N2)", ()
   assert.equal(ventChip("close", "target_reached", "ok"), null);
   assert.equal(ventChip("close", "cooled_off", "ok"), null);
   assert.equal(ventChip("close", "thermal_floor", "warn"), null);
+  // #15 D: at the floor with the window shut the advice is "keep closed".
+  assert.deepEqual(ventChip("discourage", "thermal_floor", "warn"), {
+    labelKey: "vent_keep",
+    reasonKey: "vent_thermal_floor",
+    alert: false,
+  });
+  assert.equal(t("de", "vent_thermal_floor"), "zu kalt zum Lüften");
+  // #15 D review: the held-back mould risk stays named and urgent.
+  assert.deepEqual(ventChip("discourage", "thermal_floor", "alert", "mold_risk"), {
+    labelKey: "vent_keep",
+    reasonKey: "vent_thermal_floor_risk",
+    alert: true,
+  });
+  assert.equal(
+    t("de", "vent_thermal_floor_risk"),
+    "Schimmelrisiko, zu kalt zum Lüften",
+  );
+  assert.equal(ventChip("discourage", "too_dry", "warn"), null);
   assert.equal(ventChip("idle", "no_gain", "ok"), null);
   assert.equal(ventChip(null, null, null), null);
 });
