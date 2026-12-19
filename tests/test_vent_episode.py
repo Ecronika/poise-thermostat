@@ -1366,3 +1366,74 @@ def test_e08_a_short_opening_keeps_the_current_urgency() -> None:
     assert (r.state.phase, r.state.level) == (PHASE_REQUESTED, "alert")
     gap = _live(r.state, reason="no_data")
     assert (gap.action, gap.level) == ("open", "alert")
+
+
+def _asked() -> EpisodeResult:
+    return _live(EpisodeState(), **_PROTECT)
+
+
+def test_e09_open_seen_late_and_shut_soon_is_no_airing() -> None:
+    """#25 review: 5 min after the ask the opening is seen, 15 s later the
+    close — the 5 min before belong to the CLOSED window."""
+    r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=5.0)
+    r = _live(r.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=0.25)
+    assert (r.state.phase, r.outcome) == (PHASE_REQUESTED, "")
+
+
+def test_e10_open_seen_soon_and_shut_late_is_an_airing() -> None:
+    r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.25)
+    r = _live(r.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=5.0)
+    assert (r.state.phase, r.outcome) == (PHASE_COOLDOWN, "performed")
+
+
+def test_e11_the_same_opening_gives_the_same_result_at_any_tick() -> None:
+    results = []
+    for ticks in ((1.0, 1.0, 1.0), (1.5, 1.5), (3.0,)):
+        r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.5)
+        for dt in ticks:
+            r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=dt)
+        r = _live(r.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=0.0)
+        results.append((r.state.open_min, r.outcome))
+    assert results == [(3.0, "performed")] * 3
+
+
+def test_e12_an_unknown_stretch_earns_no_open_time() -> None:
+    r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.5)
+    r = _live(r.state, **_PROTECT, window=WINDOW_UNKNOWN, dt_min=10.0)
+    r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=1.0)
+    r = _live(r.state, **_PROTECT, window=WINDOW_CLOSED, dt_min=1.0)
+    assert r.state.open_min == 1.0
+    assert (r.state.phase, r.outcome) == (PHASE_REQUESTED, "")
+
+
+def test_e13_a_foreign_opening_leaves_no_rest_behind() -> None:
+    r = _live(
+        EpisodeState(),
+        action="close",
+        reason="target_reached",
+        level="ok",
+        window=WINDOW_OPEN,
+    )
+    assert (r.state.phase, r.state.owner) == (PHASE_STOP_REQUESTED, "")
+    for _ in range(3):
+        r = _live(
+            r.state,
+            action="close",
+            reason="target_reached",
+            level="ok",
+            window=WINDOW_OPEN,
+            dt_min=2.0,
+        )
+    shut = _live(r.state, reason="no_data", window=WINDOW_CLOSED)
+    assert (shut.state.phase, shut.outcome) == (PHASE_IDLE, "")
+    heat = _live(shut.state, action="open", reason="heat_out", level="ok")
+    assert heat.state.phase == PHASE_REQUESTED
+
+
+def test_e14_another_class_at_the_close_is_no_performed_airing() -> None:
+    r = _live(_asked().state, **_PROTECT, window=WINDOW_OPEN, dt_min=0.5)
+    r = _live(r.state, **_PROTECT, window=WINDOW_OPEN, dt_min=3.0)
+    shut = _live(
+        r.state, action="open", reason="heat_out", level="ok", window=WINDOW_CLOSED
+    )
+    assert (shut.outcome, shut.state.cooldown_scope) == ("unconfirmed", "moisture")

@@ -2,7 +2,7 @@
 
 Hand-written cases prove the transitions we thought of. This module proves the
 ones we did not: it walks the whole reachable state space with a deterministic
-pseudo-random driver and checks seventeen properties that must hold for EVERY
+pseudo-random driver and checks eighteen properties that must hold for EVERY
 sequence of resolver answers, window signals and tick lengths.
 
 Three real defects came from here and from nowhere else — a prompt budget that
@@ -116,6 +116,7 @@ def test_state_space_soak_holds_every_invariant() -> None:
     for _ in range(_RUNS):
         st = EpisodeState()
         prev: tuple[str, bool, bool] | None = None
+        ref_open, seen_before = 0.0, WINDOW_UNKNOWN
         for _ in range(rnd.randint(1, 40)):
             action, reason, level = rnd.choice(_ANSWERS)
             window = rnd.choice(_WINDOWS)
@@ -231,6 +232,16 @@ def test_state_space_soak_holds_every_invariant() -> None:
             # an idle resolver tick never rings
             if action == "idle" and res.action == "open" and res.prompt:
                 broken.append(("prompt-on-idle", st.phase, reason))
+            # 18 (#25 review) the open time, recomputed independently: an
+            # interval counts when it began open and ended on a known reading
+            step = min(max(dt, 0.0), _CFG.max_tick_min)
+            if seen_before in _OPENISH and res.window_seen != WINDOW_UNKNOWN:
+                ref_open += step
+            if s.episode_id != st.episode_id:
+                ref_open = 0.0
+            if abs(s.open_min - ref_open) > 1e-9:
+                broken.append(("open-time", s.open_min, ref_open))
+            seen_before = res.window_seen
             # 16 (#25 review) an airing outcome needs an observed, long
             # enough opening
             if s.outcome in ("performed", "completed", "unconfirmed") and not (

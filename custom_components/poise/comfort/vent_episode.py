@@ -279,6 +279,9 @@ class EpisodeState:
     # #15 E review: minutes a window was OBSERVED open in this episode — the
     # evidence of an airing, independent of the phase it happened in.
     open_min: float = 0.0
+    # The window as believed on the previous tick: elapsed time belongs to
+    # the state the window was in DURING it, not to the one seen at its end.
+    window_prev: str = WINDOW_UNKNOWN
     # #15 E: how the last episode ended; set with the cooldown, cleared on idle.
     outcome: str = ""
 
@@ -493,8 +496,12 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
     resolver_quiet = action in ("idle", "discourage") or (
         wants_open and reason != "mold_risk"
     )
+    # Credit the interval to an opening only when it began open AND ended on
+    # a known reading — an interval that ends unknown proves nothing (#25).
+    if st.window_prev in _OPENISH and seen != WINDOW_UNKNOWN:
+        st = replace(st, open_min=st.open_min + step)
     if openish:
-        st = replace(st, opened_seen=True, open_min=st.open_min + step)
+        st = replace(st, opened_seen=True)
     if st.phase != PHASE_IDLE and (is_protection(reason) or st.emergency):
         st = replace(st, protected=True)
     live = st.phase in (PHASE_REQUESTED, PHASE_VENTILATING, PHASE_STOP_REQUESTED)
@@ -522,6 +529,7 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
                     outside_drier=outside_drier,
                 )
             )
+        s = replace(s, window_prev=seen)
         return EpisodeResult(
             s, a, r, lv, prompt, cause, seen, s.pending_reason, s.outcome
         )
@@ -641,9 +649,19 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             return quiet(
                 _enter(s, PHASE_IDLE, reason="", owner="", level="ok", prompts=0)
             )
+        if not s.owner:
+            # A window opened without our asking and closed again: no need of
+            # ours was aired, so nothing of ours rests (#25 review).
+            return quiet(
+                _enter(s, PHASE_IDLE, reason="", owner="", level="ok", prompts=0)
+            )
         scope = reason_class(s.owner)
-        if wants_open:
+        if wants_open and reason_class(reason) == scope:
             return quiet(settle(s, "performed", scope, OUTCOME_PERFORMED))
+        if wants_open:
+            # Another class carries now (e.g. heat after moisture): whether the
+            # aired need remains is not known — rest it, claim nothing (#25).
+            return quiet(settle(s, "performed", scope, OUTCOME_UNCONFIRMED))
         if reason == "no_data" or s.phase == PHASE_VENTILATING:
             return quiet(settle(s, "performed", scope, OUTCOME_UNCONFIRMED))
         return quiet(settle(s, "regular", scope, OUTCOME_COMPLETED))
