@@ -2,6 +2,7 @@
   "domain": "poise",
   "name": "Poise Setpoint Thermostat",
   "after_dependencies": ["weather"],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@Ecronika"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "websocket_api"],

@@ -14,16 +14,23 @@ from typing import TYPE_CHECKING, Any
 
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SYSTEM, VERSION
 
-# Config-entry-only integration schema (hassfest / quality-scale, review A3).
-# Guarded so the pure core stays importable without a HA runtime (ADR-0005):
-# importing any submodule runs this package __init__, and the test sandbox has
-# no Home Assistant installed.
-try:
-    from homeassistant.helpers import config_validation as cv
 
-    CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-except ImportError:  # pragma: no cover - only in the HA-free test environment
-    pass
+def _config_schema() -> Any:
+    """Config-entry-only integration schema (hassfest / quality-scale, A3).
+
+    Guarded so the pure core stays importable without a HA runtime (ADR-0005):
+    importing any submodule runs this package __init__, and the test sandbox
+    has no Home Assistant installed. A function, because hassfest only sees a
+    module-level assignment — one inside ``try`` reads as missing.
+    """
+    try:
+        from homeassistant.helpers import config_validation as cv
+    except ImportError:  # pragma: no cover - only in the HA-free test environment
+        return None
+    return cv.config_entry_only_config_schema(DOMAIN)
+
+
+CONFIG_SCHEMA = _config_schema()
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
