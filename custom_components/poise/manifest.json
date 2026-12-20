@@ -2,6 +2,7 @@
   "domain": "poise",
   "name": "Poise Setpoint Thermostat",
   "after_dependencies": ["weather"],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@Ecronika"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "websocket_api"],
@@ -10,5 +11,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Ecronika/poise-thermostat/issues",
   "requirements": [],
-  "version": "0.198.0"
+  "version": "0.199.0"
 }

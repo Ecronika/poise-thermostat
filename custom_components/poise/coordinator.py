@@ -34,6 +34,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .clock import MonotonicClock
+from .comfort.vent_episode import episode_to_dict
 from .const import (
     CONF_CLIMATE_MODE,
     CONF_ENTRY_TYPE,
@@ -1150,6 +1151,8 @@ class PoiseCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # type: ignore[m
                 mould_wet_hours=self._zone_runtime.humidity.mould_wet_hours,
                 mould_dry_hours=self._zone_runtime.humidity.mould_dry_hours,
                 mould_engaged=self._zone_runtime.humidity.mould_engaged,
+                vent_episode=episode_to_dict(self._zone_runtime.humidity.vent_episode),
+                vent_episode_stats=dict(self._zone_runtime.humidity.vent_episode_stats),
                 enabled=self._zone_runtime.user.enabled,
                 preset=self._zone_runtime.user.preset,
                 climate_mode=self._zone_runtime.user.climate_mode,

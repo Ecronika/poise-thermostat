@@ -1,7 +1,12 @@
 name: CI
 
 on:
+  # Push runs only for main and release tags: every commit on a PR branch is
+  # already tested by the pull_request event (opened + each new commit), so a
+  # branch push would run the identical suite a second time.
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   # E.11b: the harness-freshness guard needs a heartbeat — the LATEST pin can
   # only go stale between commits, so a push-only CI can never notice.
@@ -19,8 +24,9 @@ jobs:
   validate:
     name: Validate (hassfest + HACS)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Hassfest (manifest / brands / quality)
         uses: home-assistant/actions/hassfest@master
       - name: HACS (repository structure)
@@ -31,6 +37,7 @@ jobs:
   quality:
     name: Quality (py ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -40,10 +47,12 @@ jobs:
         # and the type gate also run on the interpreter that HA runs on.
         python-version: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
       - name: Install pinned tooling
         run: pip install -r requirements-dev.txt
       - name: Lint (ruff)
@@ -61,11 +70,17 @@ jobs:
         if: matrix.python-version != '3.14'
         run: mypy
       - name: Pure-core tests + coverage
-        run: pytest --cov=custom_components/poise --cov-fail-under=85
+        # Gate raised 85 -> 95 (measured 98 %): a real regression must show.
+        # The weekly run sweeps the ventilation rule table in full (400 000
+        # random + 400 000 threshold-centred cases); push/PR keep the share.
+        env:
+          POISE_VENT_SWEEP: ${{ github.event_name == 'schedule' && '400000' || '20000' }}
+        run: pytest --cov=custom_components/poise --cov-fail-under=95
 
   integration:
     name: Glue integration (HA ${{ matrix.ha-target }}, py ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -86,10 +101,12 @@ jobs:
             ha-target: latest
             requirements: requirements-test-latest.txt
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ matrix.requirements }}
       - name: Install HA test harness (pulls Home Assistant)
         run: pip install -r ${{ matrix.requirements }}
       - name: Guard — integration suite actually collected tests (no silent skip)
@@ -128,9 +145,10 @@ jobs:
     # which drags in a pre-release dependency (see requirements-test.txt).
     name: MIN consistency (hacs.json / README / test-pin series)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: hacs.json, README badge and the MIN pin must agree
@@ -185,9 +203,10 @@ jobs:
     name: Harness freshness (LATEST pin vs. PyPI)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Compare requirements-test-latest.txt against the newest release
@@ -247,12 +266,13 @@ jobs:
     name: Supply chain (npm advisories)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: card
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -270,12 +290,13 @@ jobs:
   card:
     name: Card (build + verify)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: card
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           # >=22.6 so `node --test` runs the .ts card tests (type stripping).
           # Node 20 silently discovered/ran ZERO card tests (review F21/F22).
@@ -344,5 +365,6 @@ jobs:
     name: All gates green
     needs: [validate, quality, integration, min-consistency, card]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - run: echo "validate, quality (pure-core + coverage), integration (glue + coverage) and card all passed"

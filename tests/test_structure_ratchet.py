@@ -187,8 +187,11 @@ _RATCHET: tuple[_Entry, ...] = (
         # v0.197.1 (#15 B): the ventilation-advice delivery and the outdoor-RH
         # ladder moved VERBATIM to ``ha/vent_advice.py`` to make room under the
         # cap. 1198/834 -> 1106/770.
-        baseline_total=1106,
-        baseline_code=770,
+        # 15 E2 +23/+21 (feature growth): the shadow episode step at the band
+        # seam (its logic lives in ``ha/vent_episode_glue.py``) and the
+        # earlier #22/#24 seam lines that ate the slack. 1106/770 -> 1129/791.
+        baseline_total=1129,
+        baseline_code=791,
         headroom=50,
         note=(
             "1200/900 total/code - plan DoD cap, effective from O.5. "

@@ -620,7 +620,7 @@ def _stage_observe_guarded(
     window_open = effective_window_open_fn(
         sensor_open=sensor_window_open,
         auto_open=rt.window.window_auto.open,
-        bypass=rt.user.window_bypass,
+        bypass=(bypass := rt.user.window_bypass),
     )
     # ``_capability`` consumer rule on the snapshot's single actuator read:
     # empty/missing hvac_modes -> assume a heat-only TRV.
@@ -711,6 +711,8 @@ def _stage_observe_guarded(
         adaptive_cool=adaptive_cool,
         device_max=device_max,
         health_updates=tuple(pending),
+        contacts=inputs.windows,
+        window_bypass=bypass,
     )
 
 

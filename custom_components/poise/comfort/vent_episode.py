@@ -23,7 +23,8 @@ Pure and await-free: no I/O, no device, no clock. Elapsed time arrives as
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import math
+from dataclasses import dataclass, fields, replace
 from typing import Final
 
 # --- Reason classes (§3) -------------------------------------------
@@ -933,3 +934,86 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
     # severity comes from the STORED advice, so a latched protection stop
     # never inherits the "ok" of whatever the resolver happens to say now.
     return out(st, "close", st.reason, st.level, prompt=due)
+
+
+# --- Persistence (ADR-0074 step 5) -------------------------------------------
+_PHASES: Final = (
+    PHASE_IDLE,
+    PHASE_REQUESTED,
+    PHASE_VENTILATING,
+    PHASE_STOP_REQUESTED,
+    PHASE_COOLDOWN,
+)
+_DEFAULT_STATE: Final = EpisodeState()
+
+
+def episode_to_dict(state: EpisodeState) -> dict[str, object]:
+    """The stored form: every field by name (additive like the payload)."""
+    return {f.name: getattr(state, f.name) for f in fields(EpisodeState)}
+
+
+def episode_from_dict(data: object) -> EpisodeState | None:
+    """Strict restore: a missing field takes its default, a wrong one makes
+    the whole record ``None`` — a fresh machine beats a fabricated episode."""
+    if not isinstance(data, dict):
+        return None
+    kw: dict[str, object] = {}
+    for f in fields(EpisodeState):
+        if f.name not in data:
+            continue
+        value, default = data[f.name], getattr(_DEFAULT_STATE, f.name)
+        if isinstance(default, bool):
+            ok = isinstance(value, bool)
+        elif isinstance(default, int):
+            ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        elif isinstance(default, float):
+            ok = (
+                isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value >= 0
+            )
+            value = float(value) if ok else value
+        else:
+            ok = isinstance(value, str)
+        if not ok:
+            return None
+        kw[f.name] = value
+    state = EpisodeState(**kw)  # type: ignore[arg-type]
+    return state if _restorable(state) else None
+
+
+_OUTCOMES: Final = (
+    OUTCOME_COMPLETED,
+    OUTCOME_PERFORMED,
+    OUTCOME_ABORTED,
+    OUTCOME_UNCONFIRMED,
+)
+_WINDOWS: Final = (
+    WINDOW_OPEN,
+    WINDOW_CLOSED,
+    WINDOW_LIKELY_OPEN,
+    WINDOW_LIKELY_CLOSED,
+    WINDOW_UNKNOWN,
+)
+
+
+def _restorable(s: EpisodeState) -> bool:
+    """Values in range AND consistent with each other (#26 review): a record
+    the machine could never have produced is not restored half-way."""
+    cooling = s.phase == PHASE_COOLDOWN
+    return (
+        s.phase in _PHASES
+        and s.level in _LEVEL_RANK
+        and s.open_level in _LEVEL_RANK
+        and s.window_prev in _WINDOWS
+        and s.outcome in ("", *_OUTCOMES)
+        and s.cooldown_scope in ("", *_REASON_CLASS.values())
+        and (cooling or not (s.outcome or s.pending_reason))
+        and (s.opened_seen or (s.phase != PHASE_VENTILATING and s.open_min == 0))
+        # an airing outcome needs its airing; ``aborted`` may follow at once
+        and (
+            s.outcome in ("", OUTCOME_ABORTED)
+            or (s.opened_seen and s.open_min >= _DEFAULT_CFG.min_airing_min - 1e-9)
+        )
+    )

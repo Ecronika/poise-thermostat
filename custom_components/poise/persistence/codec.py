@@ -46,7 +46,8 @@ accumulators) is ONE sequential prefix parse in a fixed restore order —
 -> ``outcome_stats`` -> ``regulation_quality`` -> ``comfort_activation`` ->
 ``ref_offset`` -> ``tau_settle`` -> ``hdh_savings`` -> ``dry_active`` ->
 ``vent_comfort_latch`` -> ``surface_rh_mean`` -> ``mould_index`` ->
-``mould_wet_hours`` -> ``mould_dry_hours`` -> ``mould_engaged``.  The FIRST structural
+``mould_wet_hours`` -> ``mould_dry_hours`` -> ``mould_engaged`` ->
+``vent_episode`` -> ``vent_episode_stats``.  The FIRST structural
 throw stops the parse: every model parsed before the throwing key is kept,
 every later field stays undecoded (``None``), and it can never cost the
 user-intent sections.  The original exception is surfaced as
@@ -61,6 +62,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from ..comfort.vent_episode import EpisodeState, episode_from_dict
 from ..control.comfort_activation import ComfortActivation
 from ..control.hdh_savings import HdhSavings
 from ..control.outcome_scoring import OutcomeStats
@@ -99,6 +101,8 @@ PAYLOAD_KEYS: Final[tuple[str, ...]] = (
     "mould_wet_hours",
     "mould_dry_hours",
     "mould_engaged",
+    "vent_episode",
+    "vent_episode_stats",
     "window_bypass",
     "preset",
     "enabled",
@@ -207,6 +211,9 @@ class PersistedZoneState:
     mould_wet_hours: float = 0.0
     mould_dry_hours: float = 0.0
     mould_engaged: bool = False  # #17: the hysteresis carry
+    # #15 E2 episode machine (shadow): state + field counters (additive)
+    vent_episode: dict[str, object] = field(default_factory=dict)
+    vent_episode_stats: dict[str, int] = field(default_factory=dict)
     # ADR-0068 U3 fan-stage echo baselines (defaulted: additive)
     last_commanded_fan: str | None = None
     prev_device_fan: str | None = None
@@ -260,6 +267,8 @@ class PersistedZoneState:
             "mould_wet_hours": self.mould_wet_hours,
             "mould_dry_hours": self.mould_dry_hours,
             "mould_engaged": self.mould_engaged,
+            "vent_episode": self.vent_episode,
+            "vent_episode_stats": self.vent_episode_stats,
             "window_bypass": self.window_bypass,
             "preset": self.preset.value,
             "enabled": self.enabled,
@@ -433,6 +442,8 @@ class DiagnosticsSection:
     mould_wet_hours: float | None = None
     mould_dry_hours: float | None = None
     mould_engaged: bool | None = None
+    vent_episode: EpisodeState | None = None  # #15 E2
+    vent_episode_stats: dict[str, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -651,6 +662,17 @@ def _decode_models(
             diag["mould_dry_hours"] = mdh
             if isinstance(me, bool):
                 diag["mould_engaged"] = me
+        # #15 E2: strict like the dose — a corrupt record is a fresh machine.
+        diag["vent_episode"] = episode_from_dict(data.get("vent_episode"))
+        ves = data.get("vent_episode_stats")
+        if isinstance(ves, dict) and all(
+            isinstance(k, str)
+            and isinstance(v, int)
+            and not isinstance(v, bool)
+            and v >= 0
+            for k, v in ves.items()
+        ):
+            diag["vent_episode_stats"] = dict(ves)
     except Exception as err:  # first structural throw stops the parse
         return LearningSection(**learn), DiagnosticsSection(**diag), err
     return LearningSection(**learn), DiagnosticsSection(**diag), None
