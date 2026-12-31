@@ -543,8 +543,12 @@ _RATCHET: tuple[_Entry, ...] = (
         # baseline is therefore pulled up to the MEASURED 933/608 rather than
         # to 923/598, so the next change is measured against reality and the
         # slack is available again for what it is for. 920/597 -> 933/608.
-        baseline_total=933,
-        baseline_code=608,
+        # #26 review + #27 part 1 (2026-12-31) +14/+10: the tick's contacts and
+        # bypass travel in ObservationResult, and the CO2 reading is range-
+        # checked into IngestResult (two lines, display only). Re-baselined to
+        # the measured value again. 933/608 -> 947/618.
+        baseline_total=947,
+        baseline_code=618,
         headroom=50,
         note="1200/900 total/code - plan DoD cap, effective from P.1",
     ),

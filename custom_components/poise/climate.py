@@ -139,6 +139,7 @@ _ATTRS = (
     "mould_reason",
     "mould_substrate",
     "rh_max_safe",
+    "co2",  # #27 part 1: room CO2 for the card lamp
     "abs_max_safe",
     "fabric_conflict",
     "vent_action",

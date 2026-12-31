@@ -335,6 +335,8 @@ class IngestResult:
     # that forgets it degrades to "no outdoor humidity" instead of to a
     # fabricated one.
     t_out_measured: float | None = None
+    # #27 part 1: room CO2 in ppm, plausibility-checked; display only.
+    co2: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

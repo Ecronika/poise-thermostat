@@ -56,6 +56,7 @@ from ..const import (
     CONF_BOOST_DURATION_MIN,
     CONF_CATEGORY,
     CONF_CLO_OFFSET,
+    CONF_CO2_SENSOR,
     CONF_COMFORT_BASE,
     CONF_COMFORT_DAYS,
     CONF_COMFORT_END,
@@ -293,6 +294,7 @@ class ZoneStructure:
     weather: str | None  # forecast source for optimal start (ADR-0025)
     irradiance: str | None
     trv_ext_temp: str | None  # TRV external-temperature feed (ADR-0029)
+    co2: str | None = None  # #27 part 1: room CO2, display only
 
     @classmethod
     def from_merged(cls, merged: Mapping[str, Any]) -> ZoneStructure:
@@ -311,6 +313,7 @@ class ZoneStructure:
             outdoor=merged.get(CONF_OUTDOOR_SENSOR),
             humidity=merged.get(CONF_HUMIDITY_SENSOR),
             outdoor_humidity=merged.get(CONF_OUTDOOR_HUMIDITY_SENSOR),
+            co2=merged.get(CONF_CO2_SENSOR),
             mrt=merged.get(CONF_MRT_SENSOR),
             presence_home_entities=tuple(
                 as_entity_list(merged.get(CONF_PRESENCE_HOME))

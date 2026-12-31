@@ -649,6 +649,7 @@ class InputReader:
             windows=self.read_windows(),
             actuator=actuator,
             device_guards=device_guards,
+            co2=SensorValue(value=self.read(s.co2), entity_id=s.co2),
         )
 
     # ------------------------------------------------------------------

@@ -124,6 +124,7 @@ EXPECTED_AVAILABLE_KEYS: list[str] = [
     "clo_suggestion_evidence",
     "clo_suggestion_reason",
     "clo_used",
+    "co2",  # #27 part 1: room CO2 for the card lamp (display only)
     "coasting",
     "comfort_high",
     "comfort_low",

@@ -20,6 +20,7 @@ REDACT_KEYS = frozenset(
         "humidity_sensor",
         # ADR-0066 B.3 outdoor-RH ladder stage 1 (same id-hygiene rule).
         "outdoor_humidity_sensor",
+        "co2_sensor",  # #27 (ADR-0049 §8)
         "mrt_sensor",
         "window_sensor",
         "weather_entity",
