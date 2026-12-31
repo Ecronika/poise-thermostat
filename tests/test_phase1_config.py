@@ -117,7 +117,7 @@ def test_zone_config_construction_roundtrip() -> None:
 
 def test_structure_field_contract_is_exactly_the_plan_table() -> None:
     # Plan section 3, ZoneStructure row: 13 fields in wiring order, +1
-    # ADR-0066 outdoor-RH sensor (v0.182.0) = 14.
+    # ADR-0066 outdoor-RH sensor (v0.182.0) = 14, +1 CO2 (#27).
     assert _field_names(ZoneStructure) == (
         "zone_name",
         "temperature_sensor",
@@ -133,6 +133,7 @@ def test_structure_field_contract_is_exactly_the_plan_table() -> None:
         "weather",
         "irradiance",
         "trv_ext_temp",
+        "co2",  # #27 part 1 (display only) = 15
     )
 
 

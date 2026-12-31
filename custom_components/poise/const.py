@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "poise"
-VERSION: Final = "0.199.1"
+VERSION: Final = "0.199.2"
 
 # Tick / execution (ADR-0006, ADR-0020)
 TICK_INTERVAL_S: Final = 60.0
@@ -95,6 +95,8 @@ CONF_HUMIDITY_SENSOR: Final = "humidity_sensor"
 # ADR-0066 B.3: dedicated outdoor-RH sensor = stage 1 of the outdoor-humidity
 # ladder (stage 2 = the weather entity's `humidity` attribute).
 CONF_OUTDOOR_HUMIDITY_SENSOR: Final = "outdoor_humidity_sensor"
+# #27 part 1 (ADR-0049 §1): room CO2, display only — not a control input yet.
+CONF_CO2_SENSOR: Final = "co2_sensor"
 CONF_MRT_SENSOR: Final = "mrt_sensor"
 CONF_CATEGORY: Final = "category"
 CONF_WINDOW_SENSOR: Final = "window_sensor"

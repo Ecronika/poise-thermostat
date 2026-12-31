@@ -329,6 +329,9 @@ def stage_ingest(
         # #17: a physically impossible RH is no reading at all, for every
         # consumer alike (dose, floor, dry decision, advice).
         rh = rh if rh is not None and 0.0 <= rh <= 100.0 else None
+        # #27: outside 250-10 000 ppm a reading is a sensor fault, not air.
+        co2 = inputs.co2.value
+        co2 = co2 if co2 is not None and 250.0 <= co2 <= 10_000.0 else None
         # solar disturbance q_solar (normalised, ADR-0010): internal
         # clear-sky estimate always runs; a measured irradiance sensor
         # overrides the value used (shadow-estimator principle, ADR-0026).
@@ -349,6 +352,7 @@ def stage_ingest(
             reading=reading,
             room=room,
             rh=rh,
+            co2=co2,
             t_out_eff=t_out_eff,
             # ADR-0066 N4.1: the raw reading travels alongside the effective
             # one — the humidity axis may only use a measured outdoor value.

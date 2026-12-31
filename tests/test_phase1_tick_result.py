@@ -444,6 +444,7 @@ def test_stage_result_field_sets_are_pinned() -> None:
             # same moment, while the thermal chain keeps the conservative
             # substitute. Last in the list because it carries a default.
             "t_out_measured",
+            "co2",  # #27 part 1
         ],
         ObservationResult: [
             "window_open",

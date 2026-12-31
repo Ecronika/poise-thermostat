@@ -48,6 +48,7 @@ from .const import (
     CONF_BOILER_POWER_THRESHOLD,
     CONF_BOOST_DURATION_MIN,
     CONF_CATEGORY,
+    CONF_CO2_SENSOR,
     CONF_COMFORT_BASE,
     CONF_COMFORT_DAYS,
     CONF_COMFORT_END,
@@ -275,6 +276,7 @@ _RECONFIGURE_SECTIONS: dict[str, tuple[str, ...]] = {
         CONF_OUTDOOR_SENSOR,
         CONF_HUMIDITY_SENSOR,
         CONF_OUTDOOR_HUMIDITY_SENSOR,
+        CONF_CO2_SENSOR,
         CONF_MRT_SENSOR,
         CONF_WINDOW_SENSOR,
         CONF_WEATHER,
@@ -357,6 +359,14 @@ def _reconfigure_schema(
                         selector.EntitySelectorConfig(
                             domain="sensor",
                             device_class="humidity",
+                            exclude_entities=own,
+                        )
+                    ),
+                    # #27 part 1: room CO2, shown on the card only.
+                    vol.Optional(CONF_CO2_SENSOR): selector.EntitySelector(
+                        selector.EntitySelectorConfig(
+                            domain="sensor",
+                            device_class="carbon_dioxide",
                             exclude_entities=own,
                         )
                     ),
@@ -484,6 +494,13 @@ def _setup_schema(hass: HomeAssistant) -> vol.Schema:
                             selector.EntitySelectorConfig(
                                 domain="sensor",
                                 device_class="humidity",
+                                exclude_entities=own,
+                            )
+                        ),
+                        vol.Optional(CONF_CO2_SENSOR): selector.EntitySelector(
+                            selector.EntitySelectorConfig(
+                                domain="sensor",
+                                device_class="carbon_dioxide",
                                 exclude_entities=own,
                             )
                         ),

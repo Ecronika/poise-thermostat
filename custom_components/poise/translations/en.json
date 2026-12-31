@@ -23,6 +23,7 @@
               "outdoor_sensor": "Outdoor temperature",
               "humidity_sensor": "Room humidity (enables mould protection)",
               "outdoor_humidity_sensor": "Outdoor humidity (ventilation advice)",
+              "co2_sensor": "CO₂ sensor (display)",
               "mrt_sensor": "Mean radiant temperature",
               "window_sensor": "Window / contact sensor (pauses heating when open)",
               "weather_entity": "Weather entity (forecast)",
@@ -34,6 +35,7 @@
               "outdoor_sensor": "A physical outdoor sensor. Without one, Poise falls back to the weather entity's current temperature.",
               "humidity_sensor": "Enables the dose-based mould-risk floor (VTT mould index) and the humidity comfort ceiling for this room.",
               "outdoor_humidity_sensor": "Lets the ventilation advice compare indoor vs. outdoor moisture before recommending airing.",
+              "co2_sensor": "Shows the room's CO₂ as a traffic light on the Poise card. Display only for now — it does not change heating or the ventilation advice.",
               "mrt_sensor": "Mean radiant temperature for the operative-temperature calculation. Without it, Poise estimates MRT from the room model.",
               "window_sensor": "Open pauses heating and model learning. Even without a contact, Poise can detect an opened window from the temperature slope.",
               "weather_entity": "Forecast source for optimal start/stop (preheat and coast timing). Read through Home Assistant's forecast service and cached.",
@@ -84,6 +86,7 @@
               "outdoor_sensor": "Outdoor temperature",
               "humidity_sensor": "Room humidity (enables mould protection)",
               "outdoor_humidity_sensor": "Outdoor humidity (ventilation advice)",
+              "co2_sensor": "CO₂ sensor (display)",
               "window_sensor": "Window / contact sensor (pauses heating when open)",
               "weather_entity": "Weather entity (forecast, for optimal start)"
             },
@@ -93,6 +96,7 @@
               "outdoor_sensor": "A physical outdoor sensor. Without one, Poise falls back to the weather entity's current temperature.",
               "humidity_sensor": "Enables the dose-based mould-risk floor (VTT mould index) and the humidity comfort ceiling for this room.",
               "outdoor_humidity_sensor": "Lets the ventilation advice compare indoor vs. outdoor moisture before recommending airing.",
+              "co2_sensor": "Shows the room's CO₂ as a traffic light on the Poise card. Display only for now — it does not change heating or the ventilation advice.",
               "window_sensor": "Open pauses heating and model learning. Even without a contact, Poise can detect an opened window from the temperature slope.",
               "weather_entity": "Forecast source for optimal start/stop (preheat and coast timing). Read through Home Assistant's forecast service and cached — Poise itself polls no cloud."
             }

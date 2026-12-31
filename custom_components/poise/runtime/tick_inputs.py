@@ -234,3 +234,4 @@ class TickInputs:
     windows: tuple[BinarySensorSnapshot, ...]
     actuator: ActuatorCapabilitySnapshot
     device_guards: DeviceGuardSnapshot
+    co2: SensorValue = SensorValue(None)  # #27 part 1: room CO2 (display)

@@ -23,6 +23,7 @@
               "outdoor_sensor": "Außentemperatur",
               "humidity_sensor": "Raumfeuchte (aktiviert Schimmelschutz)",
               "outdoor_humidity_sensor": "Außenluftfeuchte (Lüftungs-Empfehlung)",
+              "co2_sensor": "CO₂-Sensor (Anzeige)",
               "mrt_sensor": "Mittlere Strahlungstemperatur",
               "window_sensor": "Fenster-/Kontaktsensor (pausiert Heizen bei offenem Fenster)",
               "weather_entity": "Wetter-Entität (Prognose)",
@@ -34,6 +35,7 @@
               "outdoor_sensor": "Ein physischer Außensensor. Ohne ihn nutzt Poise die aktuelle Temperatur der Wetter-Entität.",
               "humidity_sensor": "Aktiviert den dosisbasierten Schimmelschutz-Boden (VTT-Schimmelindex) und die Feuchte-Komfortobergrenze für diesen Raum.",
               "outdoor_humidity_sensor": "Erlaubt der Lüftungsempfehlung den Vergleich von Innen- und Außenfeuchte, bevor Lüften empfohlen wird.",
+              "co2_sensor": "Zeigt den CO₂-Gehalt des Raums als Ampel auf der Poise-Karte. Vorerst nur Anzeige – beeinflusst weder Heizung noch Lüftungsempfehlung.",
               "mrt_sensor": "Mittlere Strahlungstemperatur für die operative Temperatur. Ohne sie schätzt Poise die MRT aus dem Raummodell.",
               "window_sensor": "Offen pausiert Heizen und Modelllernen. Auch ohne Kontakt kann Poise ein geöffnetes Fenster am Temperaturverlauf erkennen.",
               "weather_entity": "Prognosequelle für Optimal Start/Stopp (Vorheiz- und Ausroll-Timing). Über Home Assistants Forecast-Dienst gelesen und gecacht.",
@@ -84,6 +86,7 @@
               "outdoor_sensor": "Außentemperatur",
               "humidity_sensor": "Raumfeuchte (aktiviert Schimmelschutz)",
               "outdoor_humidity_sensor": "Außenluftfeuchte (Lüftungs-Empfehlung)",
+              "co2_sensor": "CO₂-Sensor (Anzeige)",
               "window_sensor": "Fenster-/Kontaktsensor (pausiert Heizen bei offenem Fenster)",
               "weather_entity": "Wetter-Entität (Prognose, für Optimal-Start)"
             },
@@ -93,6 +96,7 @@
               "outdoor_sensor": "Ein physischer Außensensor. Ohne ihn nutzt Poise die aktuelle Temperatur der Wetter-Entität.",
               "humidity_sensor": "Aktiviert den dosisbasierten Schimmelschutz-Boden (VTT-Schimmelindex) und die Feuchte-Komfortobergrenze für diesen Raum.",
               "outdoor_humidity_sensor": "Erlaubt der Lüftungsempfehlung den Vergleich von Innen- und Außenfeuchte, bevor Lüften empfohlen wird.",
+              "co2_sensor": "Zeigt den CO₂-Gehalt des Raums als Ampel auf der Poise-Karte. Vorerst nur Anzeige – beeinflusst weder Heizung noch Lüftungsempfehlung.",
               "window_sensor": "Offen pausiert Heizen und Modelllernen. Auch ohne Kontakt kann Poise ein geöffnetes Fenster am Temperaturverlauf erkennen.",
               "weather_entity": "Prognosequelle für Optimal Start/Stopp (Vorheiz- und Ausroll-Timing). Wird über Home Assistants Forecast-Dienst gelesen und gecacht — Poise selbst fragt keine Cloud ab."
             }

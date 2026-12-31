@@ -23,6 +23,7 @@ from __future__ import annotations
 from .const import (
     CONF_ACTUATOR,
     CONF_CATEGORY,
+    CONF_CO2_SENSOR,
     CONF_COMFORT_BASE,
     CONF_COMPRESSOR_GROUP,
     CONF_CONTROLS_BOILER,
@@ -61,6 +62,7 @@ STRUCTURAL_KEYS: frozenset[str] = frozenset(
         # written. It is entity wiring (a ``ZoneStructure`` field, reload-only),
         # so it belongs here — without it the split would file it as tuning.
         CONF_OUTDOOR_HUMIDITY_SENSOR,
+        CONF_CO2_SENSOR,  # #27: entity wiring, reload-only
         CONF_WINDOW_SENSOR,
         CONF_WEATHER,
         CONF_TRM_SENSOR,

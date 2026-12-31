@@ -754,6 +754,9 @@ class PreparePhase:
                 )
             )
         climate_diag.pop("vent_idle_inputs", None)  # transient, see the glue
+        # #27 part 1: published for the card lamp only; the rule table still
+        # gets ``co2=None`` (see ``_climate_shadows``), so the advice is unchanged.
+        climate_diag["co2"] = round(ing.co2) if ing.co2 is not None else None
         announce_vent_advice(
             self._hass,
             self._runtime.humidity,
