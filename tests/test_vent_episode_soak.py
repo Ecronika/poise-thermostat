@@ -2,7 +2,7 @@
 
 Hand-written cases prove the transitions we thought of. This module proves the
 ones we did not: it walks the whole reachable state space with a deterministic
-pseudo-random driver and checks nineteen properties that must hold for EVERY
+pseudo-random driver and checks twenty properties that must hold for EVERY
 sequence of resolver answers, window signals and tick lengths.
 
 Three real defects came from here and from nowhere else — a prompt budget that
@@ -257,6 +257,9 @@ def test_state_space_soak_holds_every_invariant() -> None:
                 and (action == "open" or reason == "no_data")
             ):
                 broken.append(("completed-without-evidence", action, reason))
+            # 20 (#15 E3a) nobody is asked to close a window no one saw open
+            if res.prompt and res.action == "close" and not s.opened_seen:
+                broken.append(("close-prompt-unseen", st.phase, window))
             # 19 (#26 review) every reachable state survives the strict
             # restore — its consistency checks reject only the impossible
             if episode_from_dict(episode_to_dict(s)) != s:

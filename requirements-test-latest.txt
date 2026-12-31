@@ -29,4 +29,11 @@
 pytest-homeassistant-custom-component==0.13.375
 home-assistant-frontend==20260930.5
 
+# The harness's autouse bluetooth fixture patches `habluetooth.util.
+# recover_adapter`; habluetooth >= 9 dropped it, and the slim harness does not
+# carry HA's constraints, so an unpinned resolve breaks every test at setup
+# (2026-12-31). Pinned to what HA 2026.10.4's package_constraints.txt ships —
+# re-read it on every bump, like the frontend pin above.
+habluetooth==7.1.2
+
 pytest-cov
