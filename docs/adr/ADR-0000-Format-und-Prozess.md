@@ -9,7 +9,7 @@ Das Designpaket (Best-of-Konzept, Charta, Konflikt-Analyse, Strukturplan, Festle
 Jede nicht-triviale Architektur-/Algorithmik-Entscheidung wird als **Architecture Decision Record (ADR)** im Ordner `docs/adr/` festgehalten, fortlaufend nummeriert (`ADR-NNNN-kurztitel.md`).
 
 **Pflichtfelder je ADR:**
-1. **Status** — `vorgeschlagen` → `akzeptiert` → ggf. `abgelöst durch ADR-XXXX` / `zurückgezogen` (Umsetzungsstufen s. `docs/adr/README.md`)
+1. **Status** — `vorgeschlagen` → `akzeptiert` → ggf. `abgelöst durch ADR-XXXX` / `zurückgezogen` / `zurückgestellt` (Umsetzungsstufen s. `docs/adr/README.md`). **Zurückgestellt (xx %)**: Entscheidung bleibt nachvollziehbar, der Code ist aus dem Produkt entfernt (auffindbar über den Tag `archive/pre-1.0`), *xx %* ist der erreichte Umsetzungsgrad, die Wirkung ist immer `n.a.`.
 1a. **Wirkung** — die **Aktuierungswirkung** des ADR im laufenden System, **orthogonal zum Status** (der Status misst *wie weit umgesetzt*, die Wirkung misst *ob und wie es den Aktor bewegt*). Steht auf der Status-Zeile direkt hinter dem Status-Token (`**Status:** … · **Wirkung:** <Token> · **Datum:** …`). Genau **ein** Token aus:
    - **Live-A** — aktuiert im Live-Schreibpfad (bewegt den Aktor/Sollwert echt).
    - **Live-D** — läuft in jedem Tick, aber rein **diagnostisch** (berechnet/exponiert, kein Write).
@@ -32,6 +32,7 @@ Jede nicht-triviale Architektur-/Algorithmik-Entscheidung wird als **Architectur
 
 ## Prozess
 - ADRs sind nach `akzeptiert` **unveränderlich**; eine geänderte Entscheidung entsteht als **neuer** ADR, der den alten *ablöst* (Status-Update nur um den Ablöse-Verweis).
+- **Erlaubte Statusänderung ohne neuen ADR:** der Wechsel nach **Zurückgestellt (xx %)**, sobald der zugehörige Code aus dem Produkt entfernt ist. Dabei wird die Wirkung auf `n.a.` gesetzt und der Entfernungs-Commit bzw. das Issue genannt. Eine Wiederaufnahme erfolgt nur über ein neues Issue (und, wenn sich die Entscheidung ändert, über einen neuen ADR).
 - Jeder **P0**-Punkt aus dem Festlegungs-Register soll vor Implementierungsbeginn einen `akzeptiert`-ADR haben.
 - Code-belegte Entscheidungen zitieren die konkrete Datei/Funktion der Verifizierung (Runde 1/2).
 - ADRs sind theoretische Festlegungen für dieses Konzept — keine Aussage über die realen, publizierten Produkte.

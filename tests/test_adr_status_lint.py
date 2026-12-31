@@ -23,6 +23,8 @@ ALLOWED_BASES = {
     "Ersetzt",
     "Veraltet",
     "Gültig",
+    # Decision kept, code removed from the product (tag ``archive/pre-1.0``).
+    "Zurückgestellt",
 }
 
 # The Wirkung (actuation-effect) vocabulary from docs/adr/README.md
@@ -137,3 +139,24 @@ def test_every_adr_has_a_wirkung_field() -> None:
 def test_adr_wirkung_tokens_are_from_the_allowed_set() -> None:
     unknown = {n: w for n, w in _wirkungen().items() if w not in ALLOWED_WIRKUNG}
     assert not unknown, f"unknown ADR Wirkung token(s): {unknown}"
+
+
+def _shelved_without_na(headers: dict[str, str], wirkungen: dict[str, str]) -> dict:
+    return {
+        n: (s, wirkungen.get(n))
+        for n, s in headers.items()
+        if _base(s) == "Zurückgestellt" and wirkungen.get(n) != "n.a."
+    }
+
+
+def test_a_shelved_adr_has_no_effect() -> None:
+    """``Zurückgestellt`` means the code is gone from the product, so its
+    Wirkung can only be ``n.a.`` (docs/adr/README.md, ADR-0000)."""
+    bad = _shelved_without_na(_headers(), _wirkungen())
+    assert not bad, f"'Zurückgestellt' requires 'Wirkung: n.a.': {bad}"
+
+
+def test_the_shelved_rule_catches_a_live_effect() -> None:
+    hdr = {"0099": "Zurückgestellt (40 %)", "0098": "Zurückgestellt (10 %)"}
+    eff = {"0099": "Shadow", "0098": "n.a."}
+    assert set(_shelved_without_na(hdr, eff)) == {"0099"}
