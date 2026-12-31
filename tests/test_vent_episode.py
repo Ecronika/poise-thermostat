@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from custom_components.poise.comfort.vent_episode import (
@@ -287,21 +289,30 @@ def test_a_current_close_beats_a_request_the_user_is_just_following() -> None:
     assert r.state.emergency and r.prompt
 
 
-def test_a_request_may_only_end_silently_when_the_window_is_known_shut() -> None:
-    """The v2a blocker, and the test that used to pin the wrong answer.
-
-    A request whose cause disappears may vanish without a word only when the
-    contact PROVES nobody acted on it. Open or unknown, the user may well have
-    followed the advice — and in a contact-less zone we can never prove
-    otherwise, which is the case this whole module was built for.
+def test_a_request_ends_silently_unless_an_opening_was_seen() -> None:
+    """A request whose cause disappears ends without a word when the contact
+    proves nobody acted on it — and (#15 E3a) when the window is unknown and
+    no opening was ever seen: a zone without a contact cannot prove "shut",
+    and asking to close after every request there was the field's noise. A
+    seen opening (contact or slope) keeps its explicit end.
     """
     req = _step(
         EpisodeState(), action="open", reason="moisture_protect", level="warn"
     ).state
-    shut = _step(req, action="idle", reason="no_gain", level="ok", window=WINDOW_CLOSED)
-    assert (shut.state.phase, shut.action) == (PHASE_IDLE, "idle")
+    for w in (WINDOW_CLOSED, WINDOW_UNKNOWN):
+        quiet = _step(req, action="idle", reason="no_gain", level="ok", window=w)
+        assert (quiet.state.phase, quiet.action, quiet.prompt) == (
+            PHASE_IDLE,
+            "idle",
+            False,
+        ), w
+    once_seen = replace(req, opened_seen=True)  # seen open earlier, unknown now
+    unknown = _step(
+        once_seen, action="idle", reason="no_gain", level="ok", window=WINDOW_UNKNOWN
+    )
+    assert unknown.state.phase == PHASE_STOP_REQUESTED
 
-    for w in (WINDOW_OPEN, WINDOW_LIKELY_OPEN, WINDOW_UNKNOWN):
+    for w in (WINDOW_OPEN, WINDOW_LIKELY_OPEN):
         r = _step(req, action="idle", reason="no_gain", level="ok", window=w)
         assert (r.state.phase, r.action, r.reason) == (
             PHASE_STOP_REQUESTED,
@@ -311,11 +322,12 @@ def test_a_request_may_only_end_silently_when_the_window_is_known_shut() -> None
         assert r.prompt and not r.state.emergency
 
 
-def test_the_bathroom_without_a_contact_is_told_to_stop() -> None:
-    """The field shape: advice followed, slope blind, humidity spent.
-
-    Before this, the episode simply evaporated and left a window open with no
-    word from Poise.
+def test_the_bathroom_without_a_contact_is_told_to_stop_only_after_a_seen_opening() -> (
+    None
+):
+    """The field shape: no contact, humidity spent. #15 E3a: with the slope
+    blind the episode ends quietly (v0.199.0 shadow: 16 close prompts in 16
+    bathroom episodes); once the slope saw the opening, it is told to stop.
     """
     r = _step(EpisodeState(), action="open", reason="moisture_protect", level="warn")
     assert r.state.phase == PHASE_REQUESTED
@@ -328,8 +340,24 @@ def test_the_bathroom_without_a_contact_is_told_to_stop() -> None:
             window=WINDOW_UNKNOWN,
         )
         assert r.state.phase == PHASE_REQUESTED  # the table cannot see the open window
-    r = _step(
+    blind = _step(
         r.state, action="idle", reason="no_gain", level="ok", window=WINDOW_UNKNOWN
+    )
+    assert (blind.action, blind.prompt, blind.state.phase) == (
+        "idle",
+        False,
+        PHASE_IDLE,
+    )
+    seen = _step(
+        r.state,
+        action="open",
+        reason="moisture_protect",
+        level="warn",
+        window=WINDOW_LIKELY_OPEN,
+        window_source=WINDOW_SOURCE_SLOPE,
+    )
+    r = _step(
+        seen.state, action="idle", reason="no_gain", level="ok", window=WINDOW_UNKNOWN
     )
     assert (r.action, r.reason) == ("close", REASON_AIRING_DONE)
 
@@ -342,7 +370,7 @@ def test_the_episode_token_makes_no_physical_claim() -> None:
     module is not entitled to make.
     """
     req = _step(EpisodeState(), action="open", reason="co2", level="ok").state
-    r = _step(req, action="idle", reason="no_data", level="ok", window=WINDOW_UNKNOWN)
+    r = _step(req, action="idle", reason="no_data", level="ok", window=WINDOW_OPEN)
     assert r.reason == REASON_AIRING_DONE != "target_reached"
 
 
@@ -505,10 +533,24 @@ def test_a_spent_prompt_budget_silences_the_doorbell_not_the_truth() -> None:
 
 def test_prompt_budget_counts_the_opening_ask() -> None:
     def prompts(reason: str) -> int:
-        r = _step(EpisodeState(), action="open", reason=reason, level="ok")
+        # unknown window: the request stands, so only the budget ends the ringing
+        r = _step(
+            EpisodeState(),
+            action="open",
+            reason=reason,
+            level="ok",
+            window=WINDOW_UNKNOWN,
+        )
         n = int(r.prompt)
         for _ in range(200):
-            r = _step(r.state, action="open", reason=reason, level="ok", dt_min=1.0)
+            r = _step(
+                r.state,
+                action="open",
+                reason=reason,
+                level="ok",
+                dt_min=1.0,
+                window=WINDOW_UNKNOWN,
+            )
             n += int(r.prompt)
             if r.state.phase != PHASE_REQUESTED:
                 break
@@ -765,14 +807,12 @@ def test_an_airing_is_never_claimed_without_an_observed_opening() -> None:
     declared an airing under way on a contact-less zone. Evidence of an actual
     opening is now a precondition; without it the user is asked again.
     """
-    r = _step(
-        EpisodeState(), action="open", reason="co2", level="ok", window=WINDOW_UNKNOWN
+    # a stop request nobody confirmed (no reachable path left since #15 E3a —
+    # an unseen window now ends quietly — but the guard must still hold)
+    stopped = EpisodeState(
+        phase=PHASE_STOP_REQUESTED, reason=REASON_AIRING_DONE, owner="co2", episode_id=1
     )
-    r = _step(
-        r.state, action="idle", reason="no_gain", level="ok", window=WINDOW_UNKNOWN
-    )
-    assert r.state.phase == PHASE_STOP_REQUESTED
-    r = _step(r.state, action="open", reason="co2", level="ok", window=WINDOW_UNKNOWN)
+    r = _step(stopped, action="open", reason="co2", level="ok", window=WINDOW_UNKNOWN)
     assert (r.state.phase, r.state.opened_seen) == (PHASE_REQUESTED, False)
     # ... and with an observation it resumes the airing as before
     seen = _step(r.state, action="open", reason="co2", level="ok", window=WINDOW_OPEN)
@@ -808,10 +848,11 @@ def test_a_request_expires_only_against_a_window_known_to_be_shut() -> None:
     )
     assert not blind.prompt, "die Klingel ist still, die Anfrage steht"
     # ... and the ending still arrives when the reason finally goes
+    # #15 E3a: no opening was ever seen, so the ending is quiet, not "close"
     done = _step(
         blind.state, action="idle", reason="no_gain", level="ok", window=WINDOW_UNKNOWN
     )
-    assert (done.state.phase, done.reason) == (PHASE_STOP_REQUESTED, REASON_AIRING_DONE)
+    assert (done.state.phase, done.action, done.prompt) == (PHASE_IDLE, "idle", False)
 
     acted = _step(base, action="open", reason="co2", level="ok", window=WINDOW_OPEN)
     assert acted.state.phase == PHASE_VENTILATING
@@ -1065,7 +1106,7 @@ def test_an_escalation_is_an_event_outside_both_quotas() -> None:
     r = _step(
         r.state, action="close", reason="target_reached", level="ok", window=WINDOW_OPEN
     )
-    for _ in range(35):
+    for _ in range(70):
         r = _step(
             r.state,
             action="close",
@@ -1317,9 +1358,9 @@ def test_e02_a_close_during_a_dip_claims_no_success() -> None:
 
 def test_e03_a_close_without_an_observed_opening_is_no_airing() -> None:
     r = _live(EpisodeState(), **_PROTECT, window=WINDOW_UNKNOWN)
-    for _ in range(2):  # the reason drops for 6 min: stop request (airing_done)
+    for _ in range(2):  # the reason drops for 6 min: a quiet end (#15 E3a)
         r = _live(r.state, window=WINDOW_UNKNOWN, dt_min=3.0)
-    assert r.state.phase == PHASE_STOP_REQUESTED
+    assert (r.state.phase, r.outcome) == (PHASE_IDLE, "")
     back = _live(r.state, **_PROTECT, window=WINDOW_CLOSED)
     assert (back.state.phase, back.outcome) == (PHASE_REQUESTED, "")
 

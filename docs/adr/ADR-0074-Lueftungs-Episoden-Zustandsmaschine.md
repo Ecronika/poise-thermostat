@@ -74,7 +74,7 @@ Ehrlich abgegrenzt: die FSM beseitigt nicht die *Zustandsabhängigkeit* der Empf
 - die Anfrage **verfällt nicht** (`request_ttl` gilt nur für Komfort),
 - ein laufender Cooldown wird **sofort gebrochen**,
 - ein Not-Abbruch (`stop_requested` mit `emergency`) endet nicht durch Fristablauf — nur durch ein bestätigtes Schließen oder den epistemischen Ausstieg aus §5b,
-- das Erinnerungsbudget ist das große (6 statt 2) und gehört der **Episode**, nicht dem Grund dieses Ticks.
+- das Erinnerungsbudget ist das große (3 statt 2 je Phase, 5 statt 3 je Episode; bis #15 E3a 6 und 10) und gehört der **Episode**, nicht dem Grund dieses Ticks.
 
 Das ist ADR-0050s Trennung von Komfort und Gebäudeschutz, auf die UX-Schiene übertragen. Ohne diese Ausnahmen wäre eine Ruhezeit ein Maulkorb für eine Warnung, von der die Bausubstanz abhängt.
 
@@ -87,9 +87,9 @@ Das ist ADR-0050s Trennung von Komfort und Gebäudeschutz, auf die UX-Schiene ü
 | Größe | Default | gilt für |
 |---|---:|---|
 | `request_ttl_min` | 15 | Komfortanfrage **bei bestätigt geschlossenem Fenster**; bei unbekanntem Zustand läuft nur das Prompt-Budget aus, nicht die Anfrage |
-| `reminder_every_min` | 7 | alle |
+| `reminder_every_min` | 20 (bis #15 E3a: 7) | alle |
 | `max_prompts_per_phase` | 2 | Komfort, je Aufforderungsphase, Erstbitte eingerechnet |
-| `max_prompts_per_phase_protection` | 6 | Gebäudeschutz |
+| `max_prompts_per_phase_protection` | 3 (bis #15 E3a: 6) | Gebäudeschutz |
 | `cooldown_min` | 10 | regulär beendet — **grundbezogen** |
 | `cooldown_manual_min` | 10 | Nutzer hat abgebrochen — global |
 | `cooldown_expired_min` | 20 | Anfrage verfallen — global |
@@ -111,17 +111,20 @@ Das ist ADR-0050s Trennung von Komfort und Gebäudeschutz, auf die UX-Schiene ü
 
 In `requested` entscheidet **die Antwort dieses Ticks**, nicht die Anforderung, die der Nutzer gerade ausführt. Öffnet jemand das Fenster in demselben Tick, in dem eine Schutz-Schließregel wahr wird, geht die Maschine direkt nach `stop_requested` — ein minutenalter Öffnungswunsch darf einen aktuellen Schutzentscheid niemals überschreiben.
 
-**Und eine Anforderung darf nur still enden, wenn das Fenster als geschlossen bekannt ist.** Das gilt für beide Enden einer Anforderung — den entfallenen Anlass **und** den Ablauf der Frist. Entfällt der Anlass, entscheidet das Fensterwissen:
+**Und eine Anforderung darf nur still enden, wenn das Fenster als geschlossen bekannt ist — oder unbekannt und nie offen gesehen (#15 E3a).** Das gilt für beide Enden einer Anforderung — den entfallenen Anlass **und** den Ablauf der Frist. Entfällt der Anlass, entscheidet das Fensterwissen:
 
 | Fensterzustand | Ende der Anforderung |
 |---|---|
 | `closed` / `likely_closed` | → `idle`. Wir wissen: niemand hat gehandelt. |
 | `open` / `likely_open` | → `stop_requested`. Wir wissen: es wurde geöffnet. |
-| `unknown` | → `stop_requested`. Wir wissen es nicht — und das ist der Fall, für den dieses Modul gebaut wurde. |
+| `unknown`, Öffnung in dieser Episode gesehen | → `stop_requested`. Es wurde geöffnet, ob wieder geschlossen, wissen wir nicht. |
+| `unknown`, keine Öffnung gesehen | → `idle` (#15 E3a). Ohne Kontakt ist „zu“ nie beweisbar; eine Schließbitte nach jeder Anfrage wäre Lärm. |
 
 Ebenso beim Verlassen von `stop_requested` durch einen neuen Öffnungsgrund: nach `ventilating` nur bei beobachtetem `open`/`likely_open`, bei `unknown` zurück nach `requested`. **Angefordert** und **beobachtet** sind zwei verschiedene Aussagen.
 
 Die Asymmetrie ist Absicht: nur ein bestätigtes „zu" rechtfertigt Schweigen. Der Feldfall ist das Bad ohne Kontakt — Rat befolgt, Slope blind, Feuchte abgebaut; vorher verdunstete die Episode und ließ ein offenes Fenster ohne ein Wort zurück.
+
+**Revision #15 E3a (Feldbefund v0.199.0, Shadow, 11 Tage, fünf Zonen).** Die Regel „`unknown` → `stop_requested`" erzeugte in den Zonen ohne Kontakt nach **jeder** Episode eine Schließbitte (Bad: 16 von 16, Wohnzimmer 6 bei 7 Episoden, Büro 7 bei 6), ohne ein einziges messbares Ergebnis; zusammen mit 7-min-Erinnerungen hätte die Maschine im Bad etwa viermal so oft gemeldet wie die Tabelle heute. Entscheidung des Maintainers: eine Schließbitte nur nach **gesehener** Öffnung (Kontakt oder Slope); sonst endet die Anfrage still wie bisher in der Tabelle. Der bewusst aufgegebene Fall ist das geöffnete Fenster, das auch der Slope nicht sah — dort bleibt es beim heutigen Verhalten. Eine Meldung darf ohne Fensterwissen nicht dauerhaft anstehen; ein gesehenes, aber unbestätigtes Ende läuft weiter über `unknown_stop_release_min` aus (§5b). Soak-Invariante 20: keine Schließbitte ohne gesehene Öffnung.
 
 Läuft dagegen die **Frist** ab, während der Anlass noch trägt, gilt dasselbe Wissen mit anderem Ausgang: bei bestätigt geschlossenem Fenster verfällt die Anfrage, sonst **steht sie weiter**. Ein Ende zu raten wäre dort falsch (der Grund gilt ja noch), die Anfrage zu vergessen ebenso (das spätere Ende ginge verloren). Was ausläuft, ist das Prompt-Budget, nicht die Anfrage.
 
@@ -154,7 +157,7 @@ Und ein laufendes Lüften wird nie ohne beobachtetes Öffnen behauptet: `opened_
 
 ### 5d. Meldungen gehören der Episode (Rev. 5)
 
-Die Quote je Aufforderungsphase wird durch Wiedereintritt ausgehebelt: ein Grund, der über seiner Schwelle flackert, läuft `ventilating → stop_requested → ventilating` und beginnt jedes Mal von vorn — gemessen **zehn Meldungen in einundzwanzig Ticks**. Darüber liegt jetzt eine Decke je **Episode** (`episode_id`, `max_prompts_per_episode` 4 bzw. 10), durch die **jede** Meldung geht, auch die Eröffnungsbitte einer Phase. Die Budgetklasse ist einrastend: hat Gebäudeschutz einmal gesprochen, gilt die größere Quote für den Rest der Episode.
+Die Quote je Aufforderungsphase wird durch Wiedereintritt ausgehebelt: ein Grund, der über seiner Schwelle flackert, läuft `ventilating → stop_requested → ventilating` und beginnt jedes Mal von vorn — gemessen **zehn Meldungen in einundzwanzig Ticks**. Darüber liegt jetzt eine Decke je **Episode** (`episode_id`, `max_prompts_per_episode` 3 bzw. 5, bis #15 E3a 4 bzw. 10), durch die **jede** Meldung geht, auch die Eröffnungsbitte einer Phase. Die Budgetklasse ist einrastend: hat Gebäudeschutz einmal gesprochen, gilt die größere Quote für den Rest der Episode.
 
 **Eine Eskalation ist ein Ereignis, keine Erinnerung** — und liegt damit ausdrücklich **außerhalb beider Quoten**. Wechselt ein stehender Schließrat zu einem Schutzgrund, meldet er sich sofort; auf die Erinnerungsuhr zu warten hieße, eine Bauteilwarnung um Minuten zu verzögern. Begrenzt wird sie nicht durch einen Zähler, sondern durch den Latch selbst: sobald `emergency` gesetzt ist, ist jeder weitere Schutz-Schließrat eine Fortsetzung und keine Steigerung — eine Episode eskaliert also höchstens einmal. In einem Satz: **Quoten regeln Erinnerungen, eine Eskalation meldet sich immer genau einmal.**
 

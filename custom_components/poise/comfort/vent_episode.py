@@ -124,20 +124,23 @@ IDLE_NO_DATA: Final = "no_data"
 IDLE_COOLDOWN: Final = "cooldown"
 
 DEFAULT_REQUEST_TTL_MIN: float = 15.0
-DEFAULT_REMINDER_EVERY_MIN: float = 7.0
+# #15 E3a: from the v0.199.0 shadow run (11 days, five zones) — at 7 min and
+# the old ceilings an episode rang 3-5 times, up to four times what the rule
+# table notifies today. Fewer, later reminders; the advice itself stays shown.
+DEFAULT_REMINDER_EVERY_MIN: float = 20.0
 # Prompts per PROMPTING PHASE, the opening ask included — a request and a
 # later stop request each get their own budget. One budget for the whole
 # episode would let two open reminders eat every close reminder that follows.
 DEFAULT_MAX_PROMPTS_PER_PHASE: int = 2
-DEFAULT_MAX_PROMPTS_PER_PHASE_PROTECTION: int = 6
+DEFAULT_MAX_PROMPTS_PER_PHASE_PROTECTION: int = 3
 # ... and a ceiling over the WHOLE episode, because the per-phase budget alone
 # is defeated by re-entry: a reason that flickers across its threshold walks
 # ventilating -> stop_requested -> ventilating and starts a fresh phase budget
 # every time. Measured on a reason toggling each tick: ten prompts in
 # twenty-one ticks. The rule table's own entry/exit thresholds are where that
 # flicker belongs; until one exists for every reason, this is the backstop.
-DEFAULT_MAX_PROMPTS_PER_EPISODE: int = 4
-DEFAULT_MAX_PROMPTS_PER_EPISODE_PROTECTION: int = 10
+DEFAULT_MAX_PROMPTS_PER_EPISODE: int = 3  # ask, one reminder, the close
+DEFAULT_MAX_PROMPTS_PER_EPISODE_PROTECTION: int = 5
 # Beyond this a window reading is treated as unobservable rather than current.
 DEFAULT_WINDOW_STALE_AFTER_MIN: float = 30.0
 DEFAULT_COOLDOWN_MIN: float = 10.0
@@ -801,10 +804,13 @@ def episode_step(  # noqa: PLR0911, PLR0912, PLR0915 - a transition table
             held = hold(st)
             if held is not None:
                 return held
-            # The cause is gone. Whether that ends the story depends on what
-            # we KNOW about the window, and only one answer is safe to end
-            # silently: a measured "shut".
-            if closedish:
+            # The cause is gone. A measured "shut" ends silently. So does an
+            # UNKNOWN window no opening was ever seen through (#15 E3a): a zone
+            # without a contact can never prove "shut", and the field data
+            # showed a "close the window" after every request there — 16 in 16
+            # episodes in one bathroom — for windows that were mostly never
+            # opened. An opening that WAS seen keeps its explicit end below.
+            if closedish or (seen == WINDOW_UNKNOWN and not st.opened_seen):
                 st = _enter(st, PHASE_IDLE, reason="", owner="", level="ok", prompts=0)
                 return quiet(st)
             st, due = ask(stop(st, why=REASON_AIRING_DONE, emergency=False, lv="ok"))
