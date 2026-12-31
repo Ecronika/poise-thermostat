@@ -196,6 +196,7 @@ Poise is configured entirely through the UI (config flow) — there are no YAML 
 | Comfort start / end (+ windows 2–8) | no | — | Daily comfort window(s) (enables scheduled setback when set). The options form offers one additional empty window once the previous one is filled (n+1 pattern, up to 8; clear both times to remove one). Overlapping windows merge; optimal start preheats to **every** window start (ADR-0070). Each window also has its own weekday selection — see [Weekday-specific comfort windows](#weekday-specific-comfort-windows) below. |
 | Outdoor / humidity / MRT / T_rm sensors | no | — | Improve accuracy (mould floor, operative temperature, running mean). |
 | Outdoor-humidity sensor | no | — | Dedicated outdoor-RH sensor for the ventilation advice (else the weather entity's `humidity` attribute is used, ADR-0066). |
+| CO₂ sensor | no | — | Room CO₂ (`carbon_dioxide` sensor), shown as a traffic light on the card. Display only — it changes neither heating nor the ventilation advice; readings outside 250–10 000 ppm are ignored. |
 | Presence (home) · occupancy sensor · absence delay | no | — · — · 30 min | ADR-0058 presence coupling: person/tracker entities gate the house, a motion/occupancy sensor gates the room. **Inside** a comfort window, occupancy extends comfort — the band only relaxes (Eco widening) after the room has been empty for the absence delay, and returning restores it immediately. Occupancy does **not** raise the band outside the window(s) (use Boost or another window for spontaneous use; ADR-0058 N2). A dead sensor fails safe to *present*. |
 | Room profile | no | living | Space type and met/clo assumption (`office` / `living` / `bedroom` / `kitchen` / `bathroom`). Every profile except `office` uses the residential EN 16798-1 heating range (Cat. II 20–25 °C) instead of the office range (20–24 °C, ADR-0023 N1); it also drives the PMV evaluation (ADR-0054). New zones start as `living`; zones created before 0.196.1 that never saved this field keep `office`. |
 | Norm basis | no | EN | `EN 16798-1 Annex B` or the German national annex `DIN EN 16798-1/NA`. Currently changes the absolute dehumidification ceiling from 12 to 11.5 g/kg (ADR-0050 N1). |
@@ -613,4 +614,4 @@ For anything else, `custom_components.poise` at debug level logs the per-tick de
 
 ### Repository topics (set on GitHub)
 
-`home-assistant` · `homeassistant` · `hacs` · `custom-component` · `thermostat` · `climate` · `hvac` · `heating` · `cooling` · `trv` · `en16798` · `operative-temperature`
+`home-assistant` · `homeassistant` · `hacs` · `custom-component` · `thermostat` · `climate` · `hvac` · `heating` · `cooling` · `trv` · `en16798` · `operative-temperature` · `comfort` · `self-learning` · `hacs-integration`
