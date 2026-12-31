@@ -9,50 +9,44 @@
 
 **Poise** is a self-learning **thermostat** for Home Assistant. It controls TRVs and climate entities through a single, fully local integration — no cloud, no heavy dependencies — using norm-based comfort and a real building-physics model rather than static setpoints.
 
-Today Poise is an **intelligent setpoint controller**: it learns each room's thermal behaviour and writes one safe, norm-clamped setpoint per actuator. The deeper machinery (predictive MPC, direct valve control, KNX) is built and tested but, by design, **not yet driving the actuator** — see the capability status below for exactly what is active.
+Today Poise is an **intelligent setpoint controller**: it learns each room's thermal behaviour and writes one safe, norm-clamped setpoint per actuator. Further machinery (predictive MPC, direct-valve and PI control) runs alongside as **diagnostics only and drives nothing** — the [capability status](#capability-status) below says exactly what is active.
 
 > **Successor to Smart Setpoint.** Poise merges the five-component Smart Setpoint ecosystem (Blueprint, ha-preheat, TRM/PMOT, irradiance sensor, Virtual MRT) into one installable integration with guided onboarding.
 
 ## Capability status
 
-Honest separation of what runs today vs. what is staged. Poise is **Alpha**.
+Poise is **Alpha**. This is what each part does today; the scope of a first stable release is tracked in the [1.0 milestone](https://github.com/Ecronika/poise-thermostat/milestones).
 
-### ✅ Active (drives control / visible today)
+### ✅ Active — drives control or is visible as advice
 
-- **Norm-based comfort** — active heating/cooling holds the configured comfort base within fixed EN 16798-1 design bands (Cat. I–III), the norm-correct choice for a conditioned room. A real running-mean `T_rm` drives the diagnostics, the seasonless heat-rate prior and optimal-start/stop timing. In the cooling season an **occupied** room uses the fixed EN category band (norm-correct for an actively-cooled space — the adaptive model applies only to free-running buildings), while an **unoccupied** room may free-run: the cool edge lifts toward the EN adaptive upper (ASR-capped) to save energy, and the comfort/efficiency slider governs how far (ADR-0061). The free-running *heating* widening stays a shadow diagnostic.
-- **Operative temperature / MRT** — controls what the room *feels* like (air + mean radiant), via a virtual-MRT estimator that a real MRT/globe sensor overrides when present. The operative target is converted to an air setpoint in closed form against the MRT model, so the current room reading never feeds back into the setpoint (no kick after a setback, no sensor noise in the target; a measured MRT offset is clamped to ±3 K, ADR-0017).
-- **Self-learning physics** — mode-gated Extended Kalman Filter learns each room's time constant, losses and solar/heating response; confidence and identification are real sensor entities.
-- **Optimal Start & Optimal Stop** — forecast-aware pre-heating to the comfort deadline and coast-down to the lower comfort edge at window end; advisory (re-entry-free) and gated on an *identified* model whose time constant has stayed stable (within a factor 2, off its bounds) for 24 h (`tau_trusted`); coast-down only starts from a room that has reached the comfort target.
-- **Mould & frost protection** — dose-based mould-risk model (VTT mould index, ASHRAE 160 Addendum e) and unconditional safety floors.
-- **Solar accounting** — measured global irradiance as a learned disturbance feeding the MRT/comfort path — counted once.
-- **Precedence constraint solver** — every bound (frost/mould/ASR cap/device max) is composed with explicit precedence into exactly one safe command per actuator.
-- **Cooling decision & modes** — capability-aware dual setpoints; `COOL` is surfaced as an HVAC mode **only when the actuator supports cooling** (heat-only TRVs stay HEAT/OFF).
-- **Humidity (dry) & hot-day cooling** — capability-gated and live: a `dry`-capable AC lowers humidity through the dead-band (cool-first, dew-point-guarded, category-bound RH ceiling with 5 % hysteresis; the comfort ceiling only applies while the room is **occupied**, the absolute 12 g/kg health/mould backstop always), and on hot days the cooling edge is raised toward the EN / ASR ceiling (rate-limited ≤ 0.5 K/tick); heat-only TRVs are unaffected (ADR-0050/0051).
-- **Open-window reaction (sensor *or* sensorless)** — a configured window sensor or the **slope detector** (open threshold adapted to the learned time constant τ) drops the room to the frost/mould floor through the solver and pauses learning; a per-zone **bypass switch** overrides it. The sensor wins when present.
-- **Comfort presets & timed override** — Eco / Comfort / Boost / Away as **norm-clamped offsets on the comfort base** (surfaced as HA preset modes, not free temperatures); a manual setpoint **auto-reverts** to the schedule/preset after a window so it never sticks, and a value pushed outside the comfort band is clamped to it and flagged (`override_clamped`) rather than limited silently. A setpoint or HVAC mode changed **on the device itself** (TRV wheel / IR remote / vendor app) is adopted as such a hold — with the zone's return rule — *once Poise can tell it apart from an echo of its own write*; the preconditions and the modality limits are spelled out under [Device-side interventions (adoption)](#device-side-interventions-adoption) (default on, opt-out per zone; ADR-0059).
-- **Active comfort (opt-in)** — with the per-zone `active_comfort` toggle ON (default off), a fan-capable AC uses the **fan as the first cooling stage** (echo-gated fan-first sequence with dwell/anti-flap, ADR-0068) plus the ADR-0053 idle circulation; the tier-2 comfort measures (fan-CE credit on the cooling edge, capped PMV band shift) additionally wait for the ADR-0055 maturity gates (ADR-0069).
-- **TRV offset calibration (opt-in)** — for a TRV with only a local-offset calibration `number` (no external-temperature input, no writable valve), the per-zone *TRV calibration* toggle (default off) writes and periodically re-corrects that offset so the device's own control loop sees the true room temperature. An external-temperature input always takes precedence when configured (ADR-0015, D6). See [TRV offset calibration](#trv-offset-calibration-fallback).
-- **Bundled Lovelace cards** — Poise ships its own cards inside the integration and **auto-registers** them (no separate HACS plugin, no manual resource URL). `poise-card` puts the **EN 16798 comfort band** front and centre — operative temperature & setpoint as markers in the live band, a 24 h history graph, clickable status chips, learning confidence and a **shadow pill that shows what the engine *would* do** (TPI %/PI/MPC). `poise-system-card` surfaces the multi-zone hub (boiler demand, heating zones, flow target, load shedding). Self-contained Lit/TS, only `lit` bundled (ADR-0040).
-- **Robust by design** — degradation ladder (measured → derived → estimated → default), repair issues, redacted diagnostics, a change-aware setpoint write-throttle (compares against the device's real setpoint, snapped to its step), and learning + user intent (enable/override/mode) persisted across restarts (and flushed on Home Assistant shutdown, not only periodically). While enabled, Poise also keeps a heat-capable actuator in its `heat` mode so it follows Poise's setpoint instead of running its own `auto`/schedule.
+- **Norm-based comfort** — holds the comfort base inside the fixed EN 16798-1 band (Cat. I–III); an unoccupied room may let its cool edge free-run toward the adaptive upper limit (ASR-capped).
+- **Operative temperature** — controls what the room feels like (air + mean radiant temperature); a virtual MRT estimate unless a real MRT sensor is configured.
+- **Self-learning room model** — an Extended Kalman Filter learns each room's time constant, losses and solar/heating response; confidence and identification are exposed.
+- **Schedule, presets & overrides** — several comfort windows per day with setback; Eco/Comfort/Boost/Away as norm-clamped offsets; manual changes, also on the device, expire back to the schedule.
+- **Optimal start & stop** — preheats and coasts down only with a trusted time constant (`tau_trusted`); with heated neighbours that may never come, and heating then starts at the window start ([#29](https://github.com/Ecronika/poise-thermostat/issues/29)).
+- **Protection** — frost floor, dose-based mould-risk floor (VTT mould index) and unconditional setpoint limits, combined by one precedence solver into one safe command.
+- **Open-window reaction** — a window contact or the temperature-slope detector drops the room to the protection floor and pauses learning; per-zone bypass switch.
+- **Presence (opt-in)** — house and room occupancy switch between comfort and eco.
+- **Ventilation advice** — open/close advice from room and outdoor humidity, mould risk and free cooling: attribute, card chip, bus event and an opt-in notification. Never actuates.
+- **TRV adaptations** — external-temperature feed where the TRV offers one; offset calibration as an opt-in fallback ([TRV offset calibration](#trv-offset-calibration-fallback)).
+- **Bundled cards** — `poise-card` and `poise-system-card`, auto-registered, no separate install.
+- **Suggestions** — repair-panel hints for recurring manual overrides and for the household comfort offset.
 
-### 🟡 Shadow / diagnostic (computed, not yet actuating)
+### 🧪 Beta — live, but proven on few devices
 
-- **Predictive MPC** — runs every tick against the live learned model and is exposed as `mpc_*` diagnostic values, but **never writes the actuator** in this version. Active write authority is gated on cold-season validation (ADR-0033).
-- **Direct-valve TPI** — for a device with a writable valve-open entity (e.g. Sonoff TRVZB `valve_opening_degree`), the TPI valve duty is computed live and exposed as `tpi_*` diagnostics. The valve is **not written** yet — closed-loop validated in the harness, live actuation gated on cold-season validation (ADR-0036).
-- **PI-compensated setpoint** — for a setpoint-only TRV (no writable valve), the PI-compensated setpoint that would cancel the device's steady-state droop is computed and exposed as `pi_*` diagnostics (not written); harness-validated (ADR-0037). Every device thus gets exactly one matching shadow: valve → TPI, otherwise → PI.
-- **Multi-zone boiler demand** — an optional *Poise System* hub aggregates the call-for-heat across opt-in zones into one frost-safe, device-granular boiler-demand `binary_sensor`. Diagnostic by default (wire your own automation off it); **opt-in actuation** switches a configured boiler service with activation delay, keep-alive and min on/off cycling — the write path stays off unless you set the actions (ADR-0038/0039). Each zone also publishes its own `heat_demand` (0–1, the exact value the hub aggregates) so per-zone boiler contribution is visible without the hub.
-- **Adoption transparency** — when you change the device by hand, Poise exposes `mode_adopt_reason` / `sp_adopt_reason`: why it did or did not adopt that change this tick (e.g. `own_echo`, `safety_window`, `stable_offset`, `hold_resumed`) — observe-only, so a manual change that "didn't stick" is no longer a mystery.
-- **Comfort index (PMV/PPD)** — ISO 7730 predicted-mean-vote and %-dissatisfied from air / MRT / humidity with seasonal clo / met, exposed as `pmv` / `ppd` / category — humidity (and, staged, air velocity) finally enter the comfort *evaluation*; the norm band stays the control variable (ADR-0054).
-- **Regulation-quality metric (EN 15500-1 CA)** — continuous, bilateral control accuracy: mean Kelvin outside the comfort band, time-in-band and a regime-change ("hunting") rate, time-weighted and persisted (`ca_*`). This is the measurable acceptance gate that will authorise each shadow→live flip — today it only measures (ADR-0055).
-- **Fan cooling-effect** — the ASHRAE-55 elevated-air-speed credit a running fan would allow on the cooling setpoint (`fan_ce_k`); the credit itself stays diagnostic until the tier-2 maturity gates release it (ADR-0054/0069 — the fan-first *sequence* is the separate opt-in above).
-- **Efficiency report** — a live heating-degree-hour savings estimate in kWh / €, computed each tick and published as `savings_*` climate attributes (ADR-0045); diagnostic only, never actuates.
-- **Humidity axis (advise-only)** — absolute humidity in g/m³ (`abs_humidity_gm3`, plus the outdoor comparison from a dedicated sensor or the weather entity), a **ventilation advice** built from mould cause (~48 h surface-RH mean), dryness veto, moisture/CO₂ comfort rules and a **free-cooling rule** for zones that can neither cool nor move air (open when outside is ≥2 K cooler than an over-warm room and not muggier, hold to 1 K, then advise closing — night purge, not occupancy-gated) (`vent_action`/`vent_reason`/`vent_level`), and the **mould-safe humidity ceiling** (`rh_max_safe` / `abs_max_safe`) a third-party humidifier should respect. Surfaces: card lamp (dry side judged in g/m³) + chip, bus event `poise_ventilation_advice` on every advice change, an opt-in self-clearing notification, and a `vent_advice` diagnostic sensor. Never actuates — no fan, no window, no humidifier commands (ADR-0066, ADR-0048 line).
+- **Cooling** — dual setpoints and a hot-day cooling edge for actuators that offer `cool`; heat-only TRVs stay `heat`/`off`.
+- **Dehumidifying** — a `dry`-capable AC lowers humidity in the dead band, dew-point-guarded.
+- **Fan stage (opt-in)** — with *Active comfort* on, a fan-capable AC uses the fan as the first cooling stage.
+- **Compressor guard** — suppresses mode nudges that would short-cycle a single AC compressor.
+- **Boiler switching (opt-in)** — the *Poise System* hub turns zone demand into a boiler-demand sensor and, when configured, switches the boiler.
 
-### 🗺️ Roadmap (built or designed, not in the active path)
+### 🔍 Diagnostic only — computed and published, controls nothing
 
-- **Direct valve / TPI control (live actuation)** — auto-detected for devices with a writable valve-open number (Sonoff TRVZB `valve_opening_degree`, FW v1.1.4+) and harness-validated; today it runs as a diagnostic shadow (above), with live valve writing gated on cold-season validation. `valve_closing_degree` is never written (TRVZB firmware bug). A generic `pi_heating_demand` path exists.
-- **KNX expose** — operative temperature, setpoints, comfort band and heat demand on group addresses (designed, optional).
-- **Multi-zone resource coordination** — via the *Poise System* hub (ADR-0038/0039): boiler-demand aggregate + opt-in boiler actuation, plus **load-shedding, compressor-group protection and a flow-temperature allocator computed as diagnostic shadows** (smallest-gap shedding, per-group min-run/off, highest-request-wins flow with anti-hunt hysteresis — the last harness-validated against oscillation, ADR-0013). Zone-side / generator-side enforcement is the next stage.
+- **Predictive and valve-level control** — MPC (`mpc_*`), direct-valve TPI (`tpi_*`) and PI setpoint compensation (`pi_*`).
+- **Multi-zone coordination** — load shedding, compressor-group protection and the flow-temperature allocator on the hub.
+- **Metrics** — PMV/PPD, regulation quality (`ca_*`), fan cooling-effect credit, efficiency report (`savings_*`).
+- **Ventilation episode machine** — the successor of today's advice runs in shadow (`vent_phase`, `vent_episode_*`).
+- **Further shadows** — actuator reference offset, solar shading, free-running heating widening, adoption reasons (`*_adopt_reason`).
 
 ## Manual interventions & returning to automatic
 
@@ -111,7 +105,7 @@ Poise is for rooms whose heating or cooling already lives in Home Assistant and 
 - **Keep a manual change from sticking forever.** A setpoint set on the card, in the HA UI or on the TRV's own wheel becomes a *temporary hold* with a defined end (next switch point / timer / permanent — your choice per zone), never a silent permanent override.
 - **Don't fight an open window.** With a window contact, or without one via the slope detector, the room drops to the safety floor and learning pauses. A per-zone bypass switch covers the "yes, I really do want to heat with the window open" case.
 - **Give a shared boiler one demand signal.** The optional *Poise System* hub aggregates the call-for-heat of the zones that opt in into one frost-safe `binary_sensor` you can automate off — or let it switch the boiler itself with activation delay, keep-alive and minimum on/off times.
-- **Watch the predictive engine before trusting it.** MPC, direct-valve TPI and the PI setpoint compensator run every tick against the live learned model and publish what they *would* command, without touching the actuator; the EN 15500-1 control-accuracy metric measures the controller that is actually driving.
+- **See what a predictive controller would do.** MPC, direct-valve TPI and the PI setpoint compensator run every tick against the live learned model and publish what they *would* command, without touching the actuator; the EN 15500-1 control-accuracy metric measures the controller that is actually driving.
 
 ## Scope & Non-Goals
 
@@ -127,7 +121,7 @@ Poise's mould protection (`mould_risk.py`, VTT mould index on the surface humidi
 
 ## Status
 
-Alpha — under active development against a documented architecture (60+ ADRs) and a production-identical simulation harness, in which the predictive core (EKF → MPC → optimal start/stop → gate) is validated end-to-end. Roadmap milestones: M1 norm comfort ✅ → M2 self-learning ✅ → M3 valve (hardware-parked) → M4 MPC (shadow live, active gated on winter validation) → M5 release.
+Alpha — under active development against a documented architecture (ADRs in `docs/adr/`) and a simulation harness. What a first stable release has to contain is tracked in the [1.0 milestone](https://github.com/Ecronika/poise-thermostat/milestones).
 
 ## Installation (HACS)
 
@@ -171,10 +165,12 @@ If the actuator's device also exposes any of these, Poise detects and uses them;
 
 ### What has actually been on a bench
 
-Honest scope: exactly one device class has been verified against real hardware.
+Honest scope: one device class has been verified on a bench, two more run in field use.
 
 - **Sonoff TRVZB** (Zigbee, heat-only, setpoint + writable valve opening). The setpoint path is the live one. The direct-valve mechanism was bench-tested on a real device on 2026-08-14 (protocol as an addendum in `docs/adr/ADR-0036-TPI-Direktventil-TRVZB.md`): `valve_opening_degree` is an **opening limit**, not a drive command — writes while the valve is idle persist but move nothing; limit changes inside an open regime do move the valve; and the device's own `smart_temperature_control` must be **off** or limit writes are ignored entirely. That last finding is why the device's adaptive/smart mode has its own repair issue.
-- Everything else — the cooling, `dry` and compressor-guard paths for AC / heat-pump `climate` entities, the generic `pi_heating_demand` valve path, the quirk detectors written against Zigbee TRV naming (Aqara E1 SRTS-A01 and Sonoff TRVZB are the examples named in the code) — is validated in the simulation harness and against the capability detection, **not on a bench**. If your device meets the requirements above it will be driven; Poise simply cannot yet publish a broad tested-hardware list.
+- **Aqara Smart Radiator Thermostat E1** (SRTS-A01, Zigbee, heat-only) — in field use on the setpoint path.
+- **A heat-capable split air conditioner** through its Home Assistant `climate` entity — in field use, which is where the cooling, `dry`, fan-stage and compressor-guard paths run.
+- Everything else — the generic `pi_heating_demand` valve path and devices beyond these — is validated in the simulation harness and against the capability detection, **not on a bench**. If your device meets the requirements above it will be driven; Poise simply cannot yet publish a broad tested-hardware list.
 
 
 ## Removing the integration
@@ -507,15 +503,7 @@ Poise is **Alpha**. The list below is the honest counterpart to the [Capability 
 
 ### The predictive machinery does not drive yet
 
-Everything under *Shadow / diagnostic* is computed every tick against the live learned model and published, but **writes nothing**. That is enforced structurally, not by convention: within the tick exactly one adapter module may dispatch service calls (pinned by a test), and the only actuation paths it ever constructs are the plain setpoint write and — only for a zone with the opt-in *TRV calibration* option on — the calibration-offset write ([TRV offset calibration](#trv-offset-calibration-fallback)).
-
-- **MPC** (`mpc_*`) never commands the actuator; live authority is gated on cold-season validation (ADR-0033).
-- **Direct-valve TPI** (`tpi_*`) is computed for devices with a writable valve opening but the valve is not written (ADR-0036). `valve_closing_degree` is never written at all.
-- **PI setpoint compensation** (`pi_*`) is computed for setpoint-only TRVs and not applied (ADR-0037).
-- **Multi-zone load shedding, compressor-group protection and the flow-temperature allocator** are shadow computations; only the boiler-demand aggregate (and, opt-in, the boiler switch itself) actuates.
-- **Fan cooling-effect credit** (`fan_ce_k`) and the **PMV band shift** stay diagnostic until the ADR-0055/0069 maturity gates release them.
-- **The efficiency report** (`savings_*`) and the **humidity/ventilation axis** are observe-only by design — no fan, no window, no humidifier is ever commanded.
-- **KNX expose** is designed, not built.
+Everything under *Diagnostic only* in the [Capability status](#capability-status) is computed every tick and published, but **writes nothing**. That is enforced structurally, not by convention: within the tick exactly one adapter module may dispatch service calls (pinned by a test), and the only actuation paths it ever constructs are the plain setpoint write and — only for a zone with the opt-in *TRV calibration* option on — the calibration-offset write ([TRV offset calibration](#trv-offset-calibration-fallback)). `valve_closing_degree` is never written at all.
 
 ### Environment and device constraints
 
@@ -614,7 +602,7 @@ These come from the override-pattern learning and are gated on the per-zone *Sug
 | --- | --- |
 | The setpoint I typed was changed | A value outside the comfort band is **clamped to the band edge** and flagged as `override_clamped` rather than silently accepted. Frost, mould and the open-window reaction outrank a manual hold entirely. |
 | My change on the TRV wheel "didn't stick" | Device-side adoption is conditional. The per-tick reason is on the climate entity as `sp_adopt_reason` / `mode_adopt_reason` (`own_echo`, `echo_window`, `stable_offset`, `schedule_active`, `safety_window`, …); the table under [Device-side interventions (adoption)](#device-side-interventions-adoption) explains each one. |
-| Optimal start does nothing | It is gated on an *identified* model. Check `sensor.<room>_learning_phase` and `sensor.<room>_model_confidence`. |
+| Optimal start does nothing | It is gated on an *identified* model **and** a trusted time constant. Check `sensor.<room>_learning_phase`, `sensor.<room>_model_confidence` and the `tau_trusted` attribute. |
 | The `mpc_*` / `tpi_*` / `pi_*` sensors are missing | They ship **disabled by default**; enable them under *Settings → Devices & Services → Entities*. Only four diagnostic sensors are enabled on a fresh install. |
 | There is no `sensor.<room>_pmv` | The comfort index and most shadow values are **attributes on the climate entity**, not separate sensors — see [Entities created](#entities-created). |
 | Nothing is written to the actuator | Poise writes only on a real change: the setpoint is compared against the device's actual value, snapped to its step, and skipped when it already matches. |
